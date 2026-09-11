@@ -14,6 +14,13 @@ class TracksideLayoutTests(unittest.TestCase):
         cls.readme = (TRACKSIDE_ROOT / "README.md").read_text(encoding="utf-8")
         cls.app = TRACKSIDE_APP.read_text(encoding="utf-8")
         cls.installer = TRACKSIDE_INSTALLER.read_text(encoding="utf-8")
+        cls.wifi = (TRACKSIDE_ROOT / "installer" / "wifi_setup.py").read_text(encoding="utf-8")
+        cls.wifi_service = (
+            TRACKSIDE_ROOT
+            / "installer"
+            / "systemd"
+            / "trainui-trackside-wifi-setup.service"
+        ).read_text(encoding="utf-8")
 
     def test_trackside_is_a_self_contained_bar_variant(self):
         self.assertIn("commissioned for a", self.readme)
@@ -60,6 +67,12 @@ class TracksideLayoutTests(unittest.TestCase):
         self.assertIn("trainui-trackside-wifi-setup.service", self.installer)
         self.assertIn("trainui-trackside-schedule", self.installer)
         self.assertNotIn('APP_DIR="$REPO_DIR/Train UI XL"', self.installer)
+
+    def test_trackside_hotspot_uses_the_fifteen_second_failover(self):
+        self.assertIn('HOTSPOT_SSID = "TrainUI-TS"', self.wifi)
+        self.assertIn("timeout_seconds: int = 15", self.wifi)
+        self.assertIn('default=15', self.wifi)
+        self.assertIn("watch --timeout 15 --port 80", self.wifi_service)
 
 
 if __name__ == "__main__":

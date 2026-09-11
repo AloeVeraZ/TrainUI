@@ -237,7 +237,9 @@ class NetworkManager:
                 interface = self.wifi_interface()
                 details = self._device_details(interface)
                 connection_mode = self._connection_mode(details["uuid"])
-                if connection_mode == "ap" or details["connection"] == HOTSPOT_PROFILE:
+                if details["state"].startswith("100") and (
+                    connection_mode == "ap" or details["connection"] == HOTSPOT_PROFILE
+                ):
                     mode = "hotspot"
                 elif details["state"].startswith("100"):
                     mode = "client"
@@ -294,6 +296,20 @@ class NetworkManager:
     def _delete_profile(self, profile: str) -> None:
         self.nmcli("connection", "delete", "id", profile, check=False)
 
+    def _enable_wifi_radio(self) -> None:
+        """Clear software radio blocks before asking NetworkManager to use Wi-Fi."""
+
+        # The old reconnect watchdog did this on every pass.  The setup service
+        # replaces that watchdog, so it must also recover adapters left soft-
+        # blocked by boot, display power management, or a previous failed scan.
+        try:
+            self.run(["rfkill", "unblock", "wifi"], check=False)
+        except NetworkError:
+            # Some non-Pi installations do not ship rfkill.  NetworkManager can
+            # still clear its own software switch, so continue with nmcli.
+            pass
+        self.nmcli("radio", "wifi", "on")
+
     @contextmanager
     def _password_file(self, setting: str, secret: str):
         handle = tempfile.NamedTemporaryFile(
@@ -318,6 +334,7 @@ class NetworkManager:
     def start_hotspot(self) -> None:
         _require_root()
         with self._operation_lock, network_file_lock():
+            self._enable_wifi_radio()
             interface = self.wifi_interface()
             config = load_config()
             self._start_hotspot_locked(interface, config)
@@ -325,6 +342,8 @@ class NetworkManager:
     def _start_hotspot_locked(self, interface: str, config: dict) -> None:
         """Create the AP while the caller owns both network-operation locks."""
 
+        # Make NetworkManager own the adapter before activating the AP profile.
+        self.nmcli("device", "set", interface, "managed", "yes")
         self._delete_profile(HOTSPOT_PROFILE)
         self.nmcli(
             "connection",
@@ -345,13 +364,21 @@ class NetworkManager:
                 "id",
                 HOTSPOT_PROFILE,
                 "connection.autoconnect",
-                "no",
+                "yes",
                 "connection.autoconnect-priority",
                 "-999",
+                "connection.autoconnect-retries",
+                "0",
                 "802-11-wireless.mode",
                 "ap",
                 "802-11-wireless.band",
                 "bg",
+                "802-11-wireless.channel",
+                "6",
+                "802-11-wireless.hidden",
+                "no",
+                "802-11-wireless.powersave",
+                "2",
                 "ipv4.method",
                 "shared",
                 "ipv4.addresses",
@@ -377,6 +404,12 @@ class NetworkManager:
                     secret_file,
                     timeout=30,
                 )
+            details = self._device_details(interface)
+            if (
+                not details["state"].startswith("100")
+                or self._connection_mode(details["uuid"]) != "ap"
+            ):
+                raise NetworkError("NetworkManager did not activate the Wi-Fi access point")
         except NetworkError:
             self._delete_profile(HOTSPOT_PROFILE)
             raise
@@ -481,6 +514,7 @@ class NetworkManager:
                 # prevents the monitor from racing the recovery and recreating
                 # the hotspot a second time after a long failed attempt.
                 try:
+                    self._enable_wifi_radio()
                     self._start_hotspot_locked(interface, config)
                 except NetworkError:
                     pass
@@ -493,8 +527,8 @@ class NetworkManager:
     def retry_saved_connection(self) -> None:
         """Try the preferred profile, then let NetworkManager choose any saved one."""
 
+        self._enable_wifi_radio()
         interface = self.wifi_interface()
-        self.nmcli("radio", "wifi", "on", check=False)
         preferred = str(load_config().get("preferred_uuid", "")).strip()
         if preferred:
             result = self.nmcli(
@@ -550,24 +584,39 @@ class NetworkManager:
         _require_root()
         deadline = time.monotonic() + timeout_seconds
         next_connection_attempt = 0.0
+        hotspot_expected = False
         while True:
             mode = self.status()["wifi"]["mode"]
             if mode_callback is not None:
                 mode_callback(mode)
-            if mode in {"client", "ethernet", "hotspot"}:
+            if mode == "hotspot":
+                hotspot_expected = True
+                deadline = time.monotonic() + timeout_seconds
+            elif mode in {"client", "ethernet"}:
+                hotspot_expected = False
                 deadline = time.monotonic() + timeout_seconds
             else:
                 now = time.monotonic()
-                if now >= deadline:
+                if hotspot_expected or now >= deadline:
                     try:
                         self.start_hotspot()
                     except NetworkError as error:
+                        hotspot_expected = False
                         config = load_config()
                         config["last_message"] = ""
                         config["last_error"] = f"Automatic setup hotspot failed: {error}"
                         save_config(config)
-                        deadline = time.monotonic() + timeout_seconds
-                elif now >= next_connection_attempt:
+                        deadline = time.monotonic() + 5
+                    else:
+                        hotspot_expected = True
+                        if mode_callback is not None:
+                            # Start the portal as soon as the AP has an address;
+                            # do not make a connected phone wait for another poll.
+                            mode_callback("hotspot")
+                elif (
+                    now >= next_connection_attempt
+                    and deadline - now > 8
+                ):
                     try:
                         self.retry_saved_connection()
                     except NetworkError as error:
@@ -575,7 +624,7 @@ class NetworkManager:
                         config["last_error"] = f"Saved Wi-Fi retry: {error}"
                         save_config(config)
                     next_connection_attempt = time.monotonic() + 5
-            self._sleep(2)
+            self._sleep(1)
 
 
 def render_setup_page(error: str = "") -> str:
@@ -594,7 +643,7 @@ button{{width:100%;margin-top:25px;padding:14px;border:0;border-radius:9px;backg
 </style></head><body><main><section class=card><h1>Connect TrainUI</h1>
 <p>Enter the Wi-Fi name and password TrainUI should use. Leave the password blank only for an open network.</p>
 {error_markup}
-<form method=post action=/connect autocomplete=on>
+<form method=post action="http://{HOTSPOT_ADDRESS}/connect" autocomplete=on>
 <label for=ssid>Wi-Fi name (SSID)</label><input id=ssid name=ssid maxlength=32 required autofocus>
 <label for=password>Wi-Fi password</label><input id=password name=password type=password maxlength=64>
 <button type=submit>Save and connect</button></form>
@@ -681,7 +730,10 @@ class PortalController:
     def sync(self, mode: str) -> None:
         if mode == "hotspot" and self.server is None:
             try:
-                self.server = PortalHTTPServer((HOTSPOT_ADDRESS, self.port), self.manager)
+                # Listen on every local address while the AP is active. This
+                # avoids a race with the hotspot address appearing on wlan0 and
+                # lets phone captive-network probes reach the same setup page.
+                self.server = PortalHTTPServer(("", self.port), self.manager)
             except OSError as error:
                 config = load_config()
                 config["last_error"] = f"Could not open the setup webpage: {error}"

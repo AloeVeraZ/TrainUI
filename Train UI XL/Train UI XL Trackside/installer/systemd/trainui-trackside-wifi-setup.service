@@ -5,7 +5,7 @@ Wants=NetworkManager.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/trainui-trackside-wifi-setup watch --timeout 30 --port 80
+ExecStart=/usr/local/sbin/trainui-trackside-wifi-setup watch --timeout 15 --port 80
 Restart=always
 RestartSec=3
 

@@ -95,6 +95,39 @@ class WifiSetupTests(unittest.TestCase):
             WatchManager(sleep=lambda _seconds: None).watch(30, callbacks.append)
         self.assertEqual(callbacks, ["hotspot", "hotspot", "client"])
 
+    def test_hotspot_starts_on_deadline_and_recovers_a_drop_immediately(self):
+        class StopWatch(Exception):
+            pass
+
+        clock = [0.0]
+        starts = []
+        callbacks = []
+
+        class WatchManager(wifi_setup.NetworkManager):
+            def status(self):
+                return {"wifi": {"mode": "disconnected"}}
+
+            def retry_saved_connection(self):
+                pass
+
+            def start_hotspot(self):
+                starts.append(clock[0])
+                if len(starts) == 2:
+                    raise StopWatch
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with (
+            patch.object(wifi_setup, "_require_root"),
+            patch.object(wifi_setup.time, "monotonic", side_effect=lambda: clock[0]),
+            self.assertRaises(StopWatch),
+        ):
+            WatchManager(sleep=sleep).watch(15, callbacks.append)
+
+        self.assertEqual(starts, [15.0, 16.0])
+        self.assertIn("hotspot", callbacks)
+
     def test_status_identifies_active_hotspot_profile(self):
         def runner(command, **_kwargs):
             joined = " ".join(command)
@@ -116,6 +149,119 @@ class WifiSetupTests(unittest.TestCase):
             status = wifi_setup.NetworkManager(runner=runner).status()
         self.assertEqual(status["wifi"]["mode"], "hotspot")
         self.assertEqual(status["hotspot_url"], "http://10.42.0.1")
+
+    def test_status_does_not_report_hotspot_until_profile_is_active(self):
+        def runner(command, **_kwargs):
+            joined = " ".join(command)
+            if "--fields DEVICE,TYPE device status" in joined:
+                output = "wlan0:wifi\n"
+            elif "GENERAL.STATE,GENERAL.CONNECTION,GENERAL.CON-UUID" in joined:
+                output = (
+                    "GENERAL.STATE:50 (connecting)\n"
+                    "GENERAL.CONNECTION:TrainUI-Setup\n"
+                    "GENERAL.CON-UUID:hotspot-uuid\n"
+                )
+            elif "802-11-wireless.mode" in joined:
+                output = "ap\n"
+            else:
+                raise AssertionError(command)
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with patch.object(wifi_setup, "load_config", return_value=dict(wifi_setup.DEFAULT_CONFIG)):
+            status = wifi_setup.NetworkManager(runner=runner).status()
+        self.assertEqual(status["wifi"]["mode"], "disconnected")
+
+    def test_start_hotspot_unblocks_radio_and_verifies_active_ap(self):
+        class HotspotManager(wifi_setup.NetworkManager):
+            def __init__(self):
+                super().__init__()
+                self.commands = []
+
+            def run(self, command, **_kwargs):
+                self.commands.append(tuple(command))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            def nmcli(self, *arguments, **_kwargs):
+                self.commands.append(arguments)
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+
+            def wifi_interface(self):
+                return "wlan0"
+
+            def _device_details(self, _interface):
+                return {
+                    "state": "100 (connected)",
+                    "connection": wifi_setup.HOTSPOT_PROFILE,
+                    "uuid": "hotspot-uuid",
+                }
+
+            def _connection_mode(self, _uuid):
+                return "ap"
+
+            @contextmanager
+            def _password_file(self, _setting, _secret):
+                yield "/run/fake-secret"
+
+        manager = HotspotManager()
+        config = dict(wifi_setup.DEFAULT_CONFIG)
+        with (
+            patch.object(wifi_setup, "_require_root"),
+            patch.object(wifi_setup, "network_file_lock", side_effect=lambda: nullcontext()),
+            patch.object(wifi_setup, "load_config", return_value=config),
+            patch.object(wifi_setup, "save_config"),
+        ):
+            manager.start_hotspot()
+
+        self.assertIn(("rfkill", "unblock", "wifi"), manager.commands)
+        self.assertIn(("radio", "wifi", "on"), manager.commands)
+        self.assertIn(("device", "set", "wlan0", "managed", "yes"), manager.commands)
+        modify = next(command for command in manager.commands if "modify" in command)
+        autoconnect_index = modify.index("connection.autoconnect")
+        channel_index = modify.index("802-11-wireless.channel")
+        self.assertEqual(modify[autoconnect_index + 1], "yes")
+        self.assertEqual(modify[channel_index + 1], "6")
+        self.assertIn("802-11-wireless.hidden", modify)
+        self.assertIn("802-11-wireless.powersave", modify)
+
+    def test_setup_page_posts_directly_to_hotspot_address(self):
+        page = wifi_setup.render_setup_page()
+        self.assertIn('action="http://10.42.0.1/connect"', page)
+
+    def test_portal_listens_on_all_local_addresses_while_hotspot_is_active(self):
+        controller = wifi_setup.PortalController(wifi_setup.NetworkManager(), port=0)
+        try:
+            with patch.object(wifi_setup, "load_config", return_value=dict(wifi_setup.DEFAULT_CONFIG)):
+                controller.sync("hotspot")
+            self.assertIsNotNone(controller.server)
+            self.assertEqual(controller.server.server_address[0], "0.0.0.0")
+        finally:
+            controller.stop()
+
+    def test_hotspot_activation_that_never_reaches_ap_mode_is_rejected(self):
+        class InactiveHotspotManager(wifi_setup.NetworkManager):
+            def nmcli(self, *arguments, **_kwargs):
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+
+            def run(self, command, **_kwargs):
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            def _device_details(self, _interface):
+                return {"state": "50 (connecting)", "connection": "", "uuid": ""}
+
+            def _connection_mode(self, _uuid):
+                return ""
+
+            @contextmanager
+            def _password_file(self, _setting, _secret):
+                yield "/run/fake-secret"
+
+        with (
+            patch.object(wifi_setup, "save_config"),
+            self.assertRaisesRegex(wifi_setup.NetworkError, "did not activate"),
+        ):
+            InactiveHotspotManager()._start_hotspot_locked(
+                "wlan0", dict(wifi_setup.DEFAULT_CONFIG)
+            )
 
     def test_failed_portal_connection_restores_hotspot_without_exposing_password(self):
         class ConnectManager(wifi_setup.NetworkManager):

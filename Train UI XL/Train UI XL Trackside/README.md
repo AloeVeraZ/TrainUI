@@ -18,7 +18,7 @@ Trackside layout can be maintained separately from the main display.
 
 The Trackside installer uses separate application, configuration, log, Wi-Fi,
 schedule, and systemd names so it does not overwrite a regular Train UI XL
-installation. Its setup hotspot is **TrainUI Trackside** with password
+installation. Its setup hotspot is **TrainUI-TS** with password
 **TRAINUI1** at `http://10.42.0.1`.
 
 ## Install

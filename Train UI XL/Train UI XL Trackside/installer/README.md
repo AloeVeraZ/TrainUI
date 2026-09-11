@@ -29,7 +29,7 @@ Your selection stays in `~/.config/trainui-trackside/config.json`. If an old che
 
 ## Wi-Fi setup
 
-Raspberry Pi Imager Wi-Fi stays preferred. After 30 seconds without Wi-Fi or Ethernet, join **TrainUI Trackside** with password **TRAINUI1**, then open `http://10.42.0.1`.
+Raspberry Pi Imager Wi-Fi stays preferred. After 15 seconds without Wi-Fi or Ethernet, join **TrainUI-TS** with password **TRAINUI1**, then open `http://10.42.0.1`. The setup hotspot remains active until valid Wi-Fi details connect successfully.
 
 ## Quick checks
 

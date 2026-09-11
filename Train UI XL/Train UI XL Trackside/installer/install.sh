@@ -835,7 +835,7 @@ echo "TrainUI will start automatically at 270 degrees."
 echo "A frozen TrainUI process restarts automatically within about one minute."
 echo "The application is also recycled once daily and the Pi hardware watchdog is enabled."
 if [ "$WIFI_SETUP_ENABLED" = true ]; then
-    echo "Wi-Fi fallback: join TrainUI with password TRAINUI1 after 30 seconds offline."
+    echo "Wi-Fi fallback: join TrainUI-TS with password TRAINUI1 after 15 seconds offline."
     echo "Wi-Fi setup page: http://10.42.0.1"
 else
     echo "Legacy Wi-Fi reliability checks run every 30 seconds."
