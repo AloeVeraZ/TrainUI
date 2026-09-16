@@ -55,22 +55,62 @@ class DisplayParityTests(unittest.TestCase):
         self.assertAlmostEqual(-50.0, runtime.advance_ticker(-900.0, 1000.0, 0.5))
         self.assertEqual(0.0, runtime.advance_ticker(-100.0, 0.0, 1.0))
 
-    def test_service_panel_receives_height_freed_by_system_health(self):
+    def test_departures_get_the_spare_height_and_the_alert_panel_hugs_its_copy(self):
         source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn("root.grid_rowconfigure(2, weight=1)", source)
+        self.assertIn("root.grid_rowconfigure(1, weight=1)", source)
+        self.assertIn("root.grid_rowconfigure(2, weight=0)", source)
         self.assertIn("root.grid_rowconfigure(5, weight=0)", source)
+        # Padding and column count shrank the panels, never the type size.
         self.assertEqual(10, runtime.SYSTEM_PANEL_PADDING_Y)
         self.assertEqual(10, runtime.SYSTEM_STAT_FONT_SIZE)
         self.assertEqual(1, runtime.SYSTEM_STAT_GAP)
+        self.assertEqual(2, runtime.SYSTEM_STAT_COLUMNS)
         self.assertGreater(runtime.SERVICE_TITLE_GAP, 0)
         self.assertGreater(runtime.SERVICE_MESSAGE_GAP, runtime.SERVICE_TITLE_GAP)
+        # Cards that were frozen at their first measured height used to crop
+        # anything that later needed more room.
+        self.assertNotIn("pack_propagate(False)", source)
+        # State rides on the card's edge rail, so an ordinary notice no longer
+        # floods the panel amber and shouts over the departures.
+        self.assertIn("rail=GREEN", source)
+        self.assertIn("self.status_card.set_rail(color)", source)
+        self.assertNotIn("STATUS_CARD_ALERT", source)
 
-    def test_regular_xl_service_copy_and_min_labels_are_larger(self):
+    def test_service_copy_and_arrival_type_keep_their_sizes(self):
         source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn('self.status_main = self.label(status_inner, "Checking service...", 34', source)
+        self.assertIn(
+            'self.status_main = self.wrapping_label(status_inner, "Checking service...", 34',
+            source,
+        )
         self.assertIn('family="DejaVu Sans", size=26, weight="bold"', source)
-        self.assertIn('next_unit = self.label(timetable, "MIN", 38', source)
-        self.assertIn('self.label(timetable, "MIN", 24, MUTED', source)
+        # A single loop builds each arrival row, so MIN cannot drift away from
+        # the countdown beside it. test_text_layout proves it on real metrics.
+        self.assertIn("((38, CYAN), (24, MUTED), (24, MUTED))", source)
+        self.assertIn('value = self.label(arrival_row, "--", size, color, "bold"', source)
+        self.assertIn('arrival_row, "MIN", size,', source)
+
+    def test_no_copy_is_abbreviated_on_its_way_to_the_screen(self):
+        source = TIMETEST_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("truncate(", source)
+        self.assertIn("def wrapping_label(", source)
+        # A character budget on a numeric field is what used to slice the E off
+        # DUE; widths are measured in pixels from the real font now.
+        self.assertNotIn(", width=3,", source)
+
+    def test_card_chrome_is_drawn_once_by_pillow(self):
+        """Tk can only draw aliased polygons, so the chrome is an image.
+
+        It has to stay an image built on resize and cached by its key. Rebuilding
+        it per frame would cost more than the aliased polygons it replaced.
+        """
+        source = TIMETEST_PATH.read_text(encoding="utf-8")
+        self.assertIn("def render_card_surface(", source)
+        self.assertIn("ImageTk.PhotoImage(image)", source)
+        self.assertIn("if key == self._surface_key:", source)
+        # Corner masks and route bullets are cached, not redrawn per card.
+        self.assertIn("_CORNER_CACHE", source)
+        self.assertIn("self._icon_cache", source)
+        self.assertEqual(18, runtime.CARD_RADIUS)
 
     def test_periodic_work_is_spread_out_and_cached(self):
         source = TIMETEST_PATH.read_text(encoding="utf-8")

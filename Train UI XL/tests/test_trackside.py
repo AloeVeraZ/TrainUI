@@ -61,6 +61,17 @@ class TracksideLayoutTests(unittest.TestCase):
         self.assertNotIn('stats["download"]', self.app)
         self.assertNotIn('stats["upload"]', self.app)
 
+    def test_trackside_copy_wraps_at_full_size_instead_of_being_cut(self):
+        self.assertNotIn("truncate(", self.app)
+        self.assertIn("def wrapping_label(", self.app)
+        # Fixed character widths and frozen card heights were the two ways copy
+        # used to get cropped on the portrait panel.
+        self.assertNotIn(", width=3,", self.app)
+        self.assertNotIn("pack_propagate(False)", self.app)
+        # MIN is built from the same size as the countdown it sits beside.
+        self.assertIn('value = self.label(arrival_row, "--", size, color, "bold"', self.app)
+        self.assertIn('arrival_row, "MIN", size,', self.app)
+
     def test_trackside_installer_uses_isolated_names(self):
         self.assertIn('APP_DIR="$REPO_DIR/Train UI XL/Train UI XL Trackside"', self.installer)
         self.assertIn('TRAINUI_CONFIG_DIR="$HOME/.config/trainui-trackside"', self.installer)
