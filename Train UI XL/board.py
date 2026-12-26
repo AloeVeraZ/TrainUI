@@ -26,7 +26,9 @@ def font(size, bold=False):
             "Arial Bold.ttf" if bold else "Arial.ttf"
         )
     return ImageFont.truetype(
-        str(path) if path.is_file() else name, size, layout_engine=ImageFont.Layout.BASIC
+        str(path) if path.is_file() else name,
+        size,
+        layout_engine=ImageFont.Layout.BASIC,
     )
 
 
@@ -78,7 +80,7 @@ def skyline(kind, phase):
     d = ImageDraw.Draw(sky)
     rng = random.Random(72)
     for y in range(260):
-        c = mix(top, horizon, (y / 195) ** 1.8) if y < 195 else mix(near, black, (y - 195) / 64)
+        c = mix(top, horizon, (y / 195) ** 1.8) if y < 195 else mix(near, black, (y - 195) / 92)
         d.line((0, y, 600, y), c)
     if mode in ("day", "dusk", "night"):
         if phase == "night":
@@ -91,7 +93,8 @@ def skyline(kind, phase):
             d.ellipse((x - 8, y - r - 4, x + r + 6, y + 8), mix(top, horizon, 0.43))
     if mode == "storm":
         d.polygon(
-            [(375, 96), (339, 134), (358, 130), (331, 183), (379, 119), (361, 123)], "#fcf4ff"
+            [(375, 96), (339, 134), (358, 130), (331, 183), (379, 119), (361, 123)],
+            "#fcf4ff",
         )
         d.line([(356, 116), (335, 119), (318, 136)], "#dfd8fd", 2)
     if kind == "partly":
@@ -120,13 +123,15 @@ def skyline(kind, phase):
                     for b in range(y + 3, 195, 6):
                         if rng.random() < 0.29:
                             d.rectangle(
-                                (a, b, a + 1, b + 2), mix(color, light, rng.uniform(0.22, 0.9))
+                                (a, b, a + 1, b + 2),
+                                mix(color, light, rng.uniform(0.22, 0.9)),
                             )
                 for _ in range(11):
                     b = rng.randint(201, 242)
                     a = x + rng.randint(0, w)
                     d.line(
-                        (a, b, a + rng.randint(1, 10), b), mix(near, light, rng.uniform(0.1, 0.62))
+                        (a, b, a + rng.randint(1, 10), b),
+                        mix(sky.getpixel((a % 600, b)), light, rng.uniform(0.07, 0.48)),
                     )
             x += w + rng.randrange(3)
     for x, y, w in ((192, 157, 15), (295, 109, 11), (253, 157, 17), (543, 157, 13)):
@@ -167,26 +172,107 @@ def skyline(kind, phase):
             else:
                 d.line((x, y, x - 3, y + rng.randrange(6, 15)), c)
     shade = Image.new("L", (1, 260))
-    shade.putdata([int(255 * max(0, (y - 206) / 53)) for y in range(260)])
+    # Ease both the water and the last reflections into the station background.
+    depth = [max(0, (y - 201) / 58) for y in range(260)]
+    shade.putdata([round(255 * t * t * (3 - 2 * t)) for t in depth])
     sky.paste(INK, (0, 0, 600, 260), shade.resize(sky.size))
     return sky
 
 
-def header(now, weather, phase, kind, approaching=None):
+# Keep the C source inside the existing four-file update transaction.
+# Render one opaque sprite, then let Tk's C canvas move that same image.
+TRAIN_Y = 179
+TRAIN_WIDTH, TRAIN_HEIGHT = 143, 13
+_BRIDGE_C = r"""
+typedef unsigned char byte;
+
+int train(byte *rgb, int length) {
+    if (length != 143 * 13 * 3) return 0;
+    for (int y = 1; y <= 13; ++y) {
+        for (int x = 0; x < 143; ++x) {
+            byte *pixel = rgb + ((y - 1) * 143 + x) * 3;
+            int col = x % 36;
+            unsigned color = 0x101923;
+            if (y == 13 && col > 1 && col < 33 && col != 6 && col != 28) color = 0x526477;
+            if (y >= 2 && y <= 11 && col >= 1 && col <= 33) {
+                color = y == 2 ? 0xf1f5f6 : (y < 9 ? 0xc7d2db : 0xed6935);
+                if (y >= 3 && y <= 7 && col >= 3 && col <= 30 && (col - 3) % 6 < 4)
+                    color = (y == 4 || y == 5) ? 0xffdc97 : 0x152637;
+                if (x >= 141 && y >= 8 && y <= 10) color = 0xfff7c0;
+                if (x <= 2 && y >= 8 && y <= 10) color = 0xff4430;
+            }
+            pixel[0] = color >> 16; pixel[1] = color >> 8;
+            pixel[2] = color;
+        }
+    }
+    return 1;
+}
+"""
+
+
+def train_sprite():
+    """Compile at low priority once per source and architecture, off the UI thread."""
+    import ctypes
+    import hashlib
+    import platform
+    import subprocess
+    import tempfile
+
+    source = _BRIDGE_C.encode()
+    key = hashlib.sha256(source).hexdigest()[:20]
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "trainui"
+    target = cache / f"bridge-{platform.machine()}-{key}.so"
+    size = TRAIN_WIDTH, TRAIN_HEIGHT
+    try:
+        if not target.is_file():
+            cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                library = Path(tmp) / "bridge.so"
+                subprocess.run(
+                    [
+                        "nice",
+                        "-n",
+                        "15",
+                        "cc",
+                        "-O1",
+                        "-shared",
+                        "-fPIC",
+                        "-x",
+                        "c",
+                        "-",
+                        "-o",
+                        str(library),
+                    ],
+                    input=source,
+                    check=True,
+                    timeout=60,
+                    capture_output=True,
+                )
+                library.replace(target)
+        render = ctypes.CDLL(str(target)).train
+        render.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        render.restype = ctypes.c_int
+        pixels = ctypes.create_string_buffer(TRAIN_WIDTH * TRAIN_HEIGHT * 3)
+        if not render(pixels, len(pixels)):
+            raise OSError("Train sprite dimensions changed")
+        return Image.frombytes("RGB", size, pixels.raw)
+    except (OSError, subprocess.SubprocessError, AttributeError) as exc:
+        # A minimal OS may lack a compiler. Keep motion and all feed data.
+        print("Using portable train sprite:", type(exc).__name__)
+        train = Image.new("RGB", size, INK)
+        draw = ImageDraw.Draw(train)
+        for x in range(0, 144, 36):
+            draw.rounded_rectangle((x, 0, x + 34, 12), 2, "#d6dae1", INK)
+            draw.rectangle((x + 1, 9, x + 33, 11), "#ed6935")
+            for win in range(x + 3, x + 32, 6):
+                draw.rectangle((win, 3, win + 3, 7), INK)
+                draw.line((win, 4, win + 2, 4), "#ffdc97")
+        return train
+
+
+def header(now, weather, phase, kind):
     im = skyline(kind, phase).copy()
     d = ImageDraw.Draw(im)
-    # A train crosses the bridge in discrete steps with the next countdown.
-    # It is an illustration, not a claim about vehicle GPS position.
-    if approaching is not None:
-        x = 93 + (6 - min(6, approaching)) * 35
-        for car in range(4):
-            a = x + car * 36
-            d.rounded_rectangle((a, 179, a + 34, 191), radius=2, fill="#d6dae1", outline=INK)
-            d.rectangle((a + 1, 187, a + 33, 189), "#e76532")
-            for win in range(a + 3, a + 32, 6):
-                d.rectangle((win, 181, win + 3, 185), INK)
-                d.line((win, 182, win + 2, 182), "#ffda8e")
-        d.rectangle((a + 32, 186, a + 34, 188), "#fff7bc")
     width = label(d, 26, 51, now.strftime("%I:%M").lstrip("0"), 65, bold=True, width=215)
     label(d, 36 + width, 67, now.strftime("%p"), 18, bold=True)
     label(d, 30, 92, now.strftime("%A, %B %d").replace(" 0", " "), 19, width=262)
@@ -222,10 +308,11 @@ def departure(direction, destination, times, state):
     im, d = band(183)
     first = times[0] if times else None
     minutes, late = first if first else (None, 0)
+    here = minutes == -1
     due = minutes == 0
-    soon = first and minutes <= 2
+    soon = first and minutes <= 5
     accent = GOLD if late else MINT if soon else PAPER
-    if late or soon:
+    if late or (soon and minutes <= 2):
         d.rounded_rectangle((19, 11, 580, 171), radius=16, fill="#271f19" if late else "#0d292b")
     # Direction arrows point along the same vertical rail as the two stops.
     label(d, 34, 43, "↑" if direction == "N" else "↓", 22, accent, True)
@@ -235,13 +322,22 @@ def departure(direction, destination, times, state):
     if first:
         if late:
             label(d, 558, 39, f"+{late} min delay", 17, GOLD, True, 165, "r")
-        if due:
-            label(d, 558, 91, "DUE", 61, accent, True, 181, "r")
+        if soon:
+            # Fill one interval each minute from five minutes to due.
+            end = 52 + (5 - max(0, minutes)) * 100
+            d.line((52, 161, 552, 161), LINE, 2)
+            d.line((52, 161, end, 161), accent, 2)
+            for x in range(52, 553, 100):
+                r = 5 if x == end else 3
+                d.ellipse((x - r, 161 - r, x + r, 161 + r), accent if x <= end else LINE)
+        if due or here:
+            label(d, 558, 91, "HERE" if here else "DUE", 61, accent, True, 181, "r")
         else:
             label(d, 558, 83, str(minutes), 78, accent, True, 178, "r")
             label(d, 556, 139, "MIN", 18, SOFT, True, align="r")
         following = "    ·    ".join(
-            ("Due" if not m else f"{m} min") + ("  +" + str(delay) if delay else "")
+            ("Here" if m == -1 else "Due" if not m else f"{m} min")
+            + ("  +" + str(delay) if delay else "")
             for m, delay in times[1:3]
         )
         if following:
@@ -298,7 +394,15 @@ def service(messages, page):
         chunks = pages(messages)
         lines = chunks[page % len(chunks)]
         if len(chunks) > 1:
-            label(d, 569, 45, f"{1 + page % len(chunks)} / {len(chunks)}", 17, QUIET, align="r")
+            label(
+                d,
+                569,
+                45,
+                f"{1 + page % len(chunks)} / {len(chunks)}",
+                17,
+                QUIET,
+                align="r",
+            )
     else:
         lines = ["No active alerts for this route or station."]
     for i, line in enumerate(lines):

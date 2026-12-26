@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -72,6 +73,96 @@ class Board(unittest.TestCase):
         data.accept("trains", (5500, {s: [] for s in app.STOPS}), None, 5500)
         self.assertEqual(state(5500), ((), "Live"))
 
+    def test_platform_reports_do_not_duplicate_or_keep_old_trains(self):
+        f = pb.FeedMessage.FromString(feed(5000))
+        for trip, route, stop, age, status in (
+            ("1", "D", "B23N", 0, 1),
+            ("2", "D", "B23N", 0, 2),
+            ("3", "D", "B23N", 0, 1),
+            ("4", "D", "B23N", 0, 1),
+            ("old", "D", "B23S", 46, 1),
+            ("other", "F", "B23S", 0, 1),
+            ("away", "D", "B24S", 0, 1),
+            ("south", "D", "B23S", 10, 1),
+        ):
+            v = f.entity.add(id="vehicle" + trip).vehicle
+            v.trip.trip_id = trip
+            v.trip.route_id = route
+            v.timestamp = 5000 - age
+            v.stop_id = stop
+            v.current_status = status
+        _, result = app.predictions(f.SerializeToString(), {"D"}, app.STOPS, 5000)
+        self.assertEqual(app.countdowns(result["B23N"], 5000), ((-1, 0), (2, 3), (6, 0)))
+        self.assertEqual(app.countdowns(result["B23S"], 5000), ((-1, 0),))
+        self.assertEqual(app.countdowns(result["B23S"], 5035), ())
+        self.assertEqual(app.countdowns(result["B23N"], 5045), ((1, 3), (5, 0)))
+
+    def test_approach_progress_and_prediction_expiry(self):
+        for seconds, expected in (
+            (300, 5),
+            (240, 4),
+            (180, 3),
+            (120, 2),
+            (60, 1),
+            (30, 1),
+            (29, 0),
+            (0, 0),
+            (-20, 0),
+        ):
+            self.assertEqual(app.countdowns([(5000 + seconds, 2)], 5000), ((expected, 2),))
+        self.assertEqual(app.countdowns([(4979, 0)], 5000), ())
+        for minute in (6, 5, 4, 3, 2, 1, 0, -1):
+            with patch.object(board, "label", wraps=board.label) as labels:
+                image = board.departure("N", "Manhattan", ((minute, 0),), "Live")
+            text = [c.args[3] for c in labels.call_args_list]
+            self.assertIn({-1: "HERE", 0: "DUE"}.get(minute, str(minute)), text)
+            if minute <= 5:
+                self.assertEqual(
+                    image.getpixel((52 + (5 - max(0, minute)) * 100, 161)),
+                    (97, 233, 196),
+                )
+            else:
+                self.assertEqual(image.getpixel((52, 161)), (11, 17, 27))
+
+    def test_sprite_and_water_seam(self):
+
+        with (
+            tempfile.TemporaryDirectory() as cache,
+            patch.dict(os.environ, {"XDG_CACHE_HOME": cache}),
+        ):
+            train = board.train_sprite()
+            self.assertEqual(train.size, (board.TRAIN_WIDTH, board.TRAIN_HEIGHT))
+            self.assertGreater(len(train.getcolors()), 3)
+            with (
+                patch.dict(os.environ, {"XDG_CACHE_HOME": str(Path(cache) / "missing")}),
+                patch("subprocess.run", side_effect=FileNotFoundError) as compiler,
+            ):
+                self.assertEqual(board.train_sprite().size, train.size)
+                compiler.assert_called_once()
+        for kind in ("clear", "snow", "rain", "storm", "fog"):
+            scene = board.skyline(kind, "night")
+            self.assertEqual(scene.crop((0, 259, 600, 260)).getcolors(), [(600, (11, 17, 27))])
+
+    def test_train_wraps_and_sleeps(self):
+        from unittest.mock import Mock
+
+        win = Mock(
+            asleep=False,
+            position=598,
+            train_scale=1,
+            train_left=0,
+            train_y=board.TRAIN_Y,
+            sprite_id=77,
+        )
+        app.Dashboard._move_train(win)
+        win.canvas.move.assert_called_once_with(77, 1, 0)
+        app.Dashboard._move_train(win)
+        win.canvas.coords.assert_called_once_with(77, -board.TRAIN_WIDTH, board.TRAIN_Y)
+        win.asleep = True
+        app.Dashboard._move_train(win)
+        self.assertEqual(win.position, -board.TRAIN_WIDTH)
+        win.after.assert_called_with(1000, win._move_train)
+
     def test_alerts_filter_period_and_route(self):
         f = pb.FeedMessage()
         f.header.gtfs_realtime_version = "2.0"
@@ -107,7 +198,8 @@ class Board(unittest.TestCase):
             left, top, right, bottom = drawer.textbbox(xy, text, font=kwargs["font"])
             w, h = drawer._image.size
             self.assertTrue(
-                0 <= left < right <= w and 0 <= top < bottom <= h, (text, left, top, right, bottom)
+                0 <= left < right <= w and 0 <= top < bottom <= h,
+                (text, left, top, right, bottom),
             )
             for x1, y1, x2, y2 in boxes:
                 self.assertTrue(right <= x1 or x2 <= left or bottom <= y1 or y2 <= top, text)
@@ -122,7 +214,10 @@ class Board(unittest.TestCase):
             5000,
         )
         sample.accept(
-            "weather", (5000, (-12, app.weather_text(99), 125, 100, 99, False)), None, 5000
+            "weather",
+            (5000, (-12, app.weather_text(99), 125, 100, 99, False)),
+            None,
+            5000,
         )
         sample.accept(
             "status",
@@ -148,8 +243,20 @@ class Board(unittest.TestCase):
                 "#fff",
             )
             boxes.clear()
+            for minute in (-1, 0, 1, 3, 5):
+                boxes.clear()
+                board.departure(
+                    "N",
+                    "Jackson Hts-Roosevelt Av",
+                    ((minute, 6), (124, 0), (133, 0)),
+                    "Live",
+                )
+            boxes.clear()
             board.departure(
-                "S", "Coney Island-Stillwell Av", ((120, 10), (124, 0), (133, 0)), "Live"
+                "S",
+                "Coney Island-Stillwell Av",
+                ((120, 10), (124, 0), (133, 0)),
+                "Live",
             )
 
     def test_alert_pagination_and_weather_cache(self):
@@ -209,6 +316,25 @@ class Board(unittest.TestCase):
                         self.assertEqual(len(window.canvas.find_all()), 6)
                         x, y, r, b = window.canvas.bbox("all")
                         self.assertTrue(0 <= x < r <= size[0] and 0 <= y < b <= size[1])
+                    with (
+                        tempfile.TemporaryDirectory() as cache,
+                        patch.dict(os.environ, {"XDG_CACHE_HOME": cache}),
+                    ):
+                        window.events.put(("sprite", board.train_sprite(), None))
+                        window._drain_events()
+                        original = window.sprite_id
+                        for code in (73, 63, 95, 0):
+                            now = int(time.time())
+                            window.data.accept(
+                                "weather",
+                                (now, (42, app.weather_text(code), 10, 70, code, False)),
+                                None,
+                                now,
+                            )
+                            window._paint()
+                            self.assertEqual(window.sprite_id, original)
+                            self.assertEqual(len(window.canvas.find_withtag("bridge")), 7)
+                            self.assertEqual(window.canvas.find_all()[-7], original)
             finally:
                 for callback in window.tk.call("after", "info"):
                     window.after_cancel(callback)

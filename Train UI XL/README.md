@@ -21,8 +21,19 @@
 I built Train UI XL around a Raspberry Pi Zero W and a 10.1-inch screen. It shows arrivals, service alerts, weather, time, and Pi health, then starts itself whenever the Pi boots.
 
 The portrait dashboard uses a 600 × 1024 canvas. The clock and station appear before
-the network connects. The bridge train advances with the nearest countdown. Mint marks a
-train due within two minutes. Amber marks a reported delay or an active advisory.
+the network connects. A train loops across the bridge while the screen is awake.
+It illustrates the route and moves independently of vehicle positions. The last
+five minutes fill a row of stops below each countdown. Mint becomes a full highlight
+at two minutes. Amber marks a reported delay or an active advisory. DUE means the
+prediction is less than 30 seconds away, with a 20-second grace period. HERE requires
+a recent STOPPED_AT observation at that platform and expires after 45 seconds.
+
+A small C renderer builds the train sprite once. Tk moves the cached
+image one pixel per tick at up to 16 frames per second. The first run compiles
+the bundled C source at low priority in the background and caches the library under
+`~/.cache/trainui/`. A built-in Pillow sprite keeps the animation running on systems
+without a compiler. The weather scene is cached separately.
+
 Delay minutes only appear when supplied by the feed. Long service alerts advance a page
 every ten seconds. Arrivals expire two minutes after the feed timestamp.
 

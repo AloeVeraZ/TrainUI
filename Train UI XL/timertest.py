@@ -203,7 +203,11 @@ def get_wifi_ssid():
     if shutil.which("iwgetid"):
         try:
             res = subprocess.run(
-                ["iwgetid", "-r"], capture_output=True, text=True, timeout=2, check=False
+                ["iwgetid", "-r"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
             )
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip()
@@ -286,38 +290,68 @@ def predictions(content, route_ids, stop_ids, now):
     """Keep absolute times. A delay must be reported, never inferred from headways."""
     feed = read_feed(content, now, TRAIN_TTL)
     result = {stop: [] for stop in stop_ids}
+    # The trip estimate alone cannot tell us that a train has stopped.
+    stopped = {}
+    for entity in feed.entity:
+        if entity.is_deleted or not entity.HasField("vehicle"):
+            continue
+        vehicle = entity.vehicle
+        if (
+            vehicle.trip.route_id in route_ids
+            and vehicle.stop_id in result
+            and vehicle.trip.trip_id
+            and vehicle.current_status == vehicle.STOPPED_AT
+        ):
+            observed = vehicle.timestamp or feed.header.timestamp
+            if -5 <= now - observed < 45:
+                stopped[vehicle.trip.trip_id, vehicle.stop_id] = observed
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("trip_update"):
             continue
         update = entity.trip_update
         trip = update.trip
-        if trip.route_id not in route_ids or trip.schedule_relationship == trip.CANCELED:
+        if trip.route_id not in route_ids:
+            continue
+        if trip.schedule_relationship == trip.CANCELED:
+            for stop_id in result:
+                stopped.pop((trip.trip_id, stop_id), None)
             continue
         for stop in update.stop_time_update:
-            if stop.stop_id not in result or stop.schedule_relationship in (
-                stop.SKIPPED,
-                stop.NO_DATA,
-            ):
+            if stop.stop_id not in result:
+                continue
+            if stop.schedule_relationship in (stop.SKIPPED, stop.NO_DATA):
+                stopped.pop((trip.trip_id, stop.stop_id), None)
                 continue
             event = stop.arrival if stop.arrival.time else stop.departure
-            if event.time >= now - 20:
-                seconds = event.delay if event.HasField("delay") else update.delay
-                result[stop.stop_id].append((event.time, max(0, seconds // 60)))
+            seconds = event.delay if event.HasField("delay") else update.delay
+            delay = max(0, seconds // 60)
+            observed = stopped.pop((trip.trip_id, stop.stop_id), None)
+            if observed is not None:
+                result[stop.stop_id].append((observed, delay, True))
+            elif event.time >= now - 20:
+                result[stop.stop_id].append((event.time, delay))
+    # A train may disappear from the upcoming stops while it is at the platform.
+    for (_, stop_id), observed in stopped.items():
+        result[stop_id].append((observed, 0, True))
     return feed.header.timestamp, {k: sorted(v) for k, v in result.items()}
 
 
 def countdowns(times, now):
-    return tuple(
-        (max(0, (stamp - int(now) + 30) // 60), delay)
-        for stamp, delay in times
-        if stamp >= now - 20
-    )[:3]
+    here, upcoming = [], []
+    for prediction in times:
+        stamp, delay = prediction[:2]
+        if len(prediction) == 3 and prediction[2]:
+            if -5 <= now - stamp < 45:
+                here.append((-1, delay))
+        elif stamp >= now - 20:
+            upcoming.append((max(0, (stamp - int(now) + 30) // 60), delay))
+    return tuple((here + upcoming)[:3])
 
 
 def parse_arrivals(content, route_ids, stop_ids, now=None):
     now = time.time() if now is None else now
     _, stops = predictions(content, route_ids, stop_ids, now)
-    return {k: [m for m, _ in countdowns(v, now)] for k, v in stops.items()}
+    return {k: [max(0, m) for m, _ in countdowns(v, now)] for k, v in stops.items()}
 
 
 def alerts(content, now):
@@ -403,11 +437,7 @@ class Data:
         phase = "day" if day else "night"
         if weather and len(weather) > 6 and any(abs(now - event) < 2400 for event in weather[6]):
             phase = "dusk"
-        approaching = min(
-            (m for times in (trains or {}).values() for m, _ in countdowns(times, now)),
-            default=None,
-        )
-        yield 0, board.header, (dt, weather[:5] if weather else None, phase, kind, approaching)
+        yield 0, board.header, (dt, weather[:5] if weather else None, phase, kind)
         subtitle = (
             TRAINUI_CONFIG["borough"] + "  ·  " + (TRAINUI_CONFIG.get("route_name") or SERVICE_NAME)
         )
@@ -424,7 +454,11 @@ class Data:
             yield y, board.departure, (direction, name, times, state)
         messages = self.get("status", now, 900)
         count = len(board.pages(messages)) if messages else 1
-        yield 750, board.service, (messages, int((now - self.alert_start) // 10) % count)
+        yield (
+            750,
+            board.service,
+            (messages, int((now - self.alert_start) // 10) % count),
+        )
         updated = "Waiting for MTA"
         if stamp:
             updated = "Updated " + datetime.fromtimestamp(stamp).strftime("%I:%M %p").lstrip("0")
@@ -460,11 +494,15 @@ class Dashboard(tk.Tk):
         self._last_heartbeat = 0
         self.data = Data()
         self.images = {}
+        self.sprite = self.sprite_id = self.train = None
+        self.asleep = False
+        self.position = 116
         self.size = (600, 1024)
         self.events = queue.Queue()
         self.sessions = {}
         if start_services:
             self.after_idle(self._tick_clock)
+            self.after(1000, self._start_bridge)
             for kind, delay in (
                 ("trains", 10),
                 ("system", 1000),
@@ -490,7 +528,10 @@ class Dashboard(tk.Tk):
             image = render(*args)
             if scale != 1:
                 image = image.resize(
-                    (round(600 * scale), round((y + image.height) * scale) - round(y * scale))
+                    (
+                        round(600 * scale),
+                        round((y + image.height) * scale) - round(y * scale),
+                    )
                 )
             photo = panel_photo(image, self)
             if y in self.images:
@@ -502,8 +543,73 @@ class Dashboard(tk.Tk):
                 image=photo,
             )
             self.images[y] = key, photo, item
+            if y == 0:
+                self._place_train()
+
+    def _start_bridge(self):
+        def prepare():
+            self.events.put(("sprite", board.train_sprite(), None))
+
+        threading.Thread(target=prepare, daemon=True).start()
+
+    def _place_train(self):
+        width, height = self.size
+        scale = min(width / 600, height / 1024)
+        if self.train is None or scale < 0.1:
+            return
+        if self.sprite_id is not None and self.sprite_size == self.size:
+            self.canvas.tag_raise("bridge")
+            return
+        self.sprite_size = self.size
+        self.canvas.delete("bridge")
+        sprite = self.train
+        if scale != 1:
+            sprite = sprite.resize(tuple(round(n * scale) for n in sprite.size))
+        self.sprite = panel_photo(sprite, self)
+        left = (width - round(600 * scale)) // 2
+        y = (height - round(1024 * scale)) // 2 + round(board.TRAIN_Y * scale)
+        self.train_left, self.train_y, self.train_scale = left, y, scale
+        self.sprite_id = self.canvas.create_image(
+            left + round(self.position * scale),
+            y,
+            anchor="nw",
+            image=self.sprite,
+            tags="bridge",
+        )
+        # The carriage lights pass behind the bridge towers. These six narrow
+        # masks stay fixed for the whole crossing.
+        for tower in (78, 465):
+            for x in (tower - 11, tower, tower + 11):
+                self.canvas.create_rectangle(
+                    left + round((x - 2) * scale),
+                    y,
+                    left + round((x + 3) * scale),
+                    y + sprite.height,
+                    fill=board.INK,
+                    outline="",
+                    tags="bridge",
+                )
+
+    def _move_train(self):
+        # One pixel per tick at native resolution. No frame queue on a busy Pi.
+        if self.asleep or not self.winfo_ismapped() or self.sprite_id is None:
+            self.after(1000, self._move_train)
+            return
+        self.position += 1
+        if self.position >= 600:
+            self.position = -board.TRAIN_WIDTH
+        if self.position == -board.TRAIN_WIDTH or self.train_scale != 1:
+            self.canvas.coords(
+                self.sprite_id,
+                self.train_left + round(self.position * self.train_scale),
+                self.train_y,
+            )
+        else:
+            self.canvas.move(self.sprite_id, 1, 0)
+        self.after(62, self._move_train)
 
     def _tick_clock(self):
+        self.asleep = os.path.exists("/run/trainui/display-sleep-v2")
         self._paint()
         self._mark_alive()
         self.after(1000, self._tick_clock)
@@ -583,6 +689,11 @@ class Dashboard(tk.Tk):
                 kind, value, error = self.events.get_nowait()
             except queue.Empty:
                 break
+            if kind == "sprite":
+                self.train = value
+                self._place_train()
+                self._move_train()
+                continue
             if bool(error) != (kind in self.data.errors):
                 print(kind, error or "recovered")
             self.data.accept(kind, value, error, time.time())
