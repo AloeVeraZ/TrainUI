@@ -50,6 +50,9 @@ fi
 rsync -a --delete "$IMAGE_SOURCE_DIR/stage-trainui/" "$CUSTOM_STAGE_DIR/"
 mkdir -p "$CUSTOM_STAGE_FILES/app/installer/systemd"
 
+for runtime in board.py stations.json installer/kiosk.sh installer/supervisor.py; do
+    install -m 0644 "$TRAINUI_PROJECT_DIR/$runtime" "$CUSTOM_STAGE_FILES/app/$runtime"
+done
 install -m 0644 "$TRAINUI_PROJECT_DIR/timertest.py" \
     "$CUSTOM_STAGE_FILES/app/timertest.py"
 install -m 0644 "$TRAINUI_PROJECT_DIR/requirements.txt" \

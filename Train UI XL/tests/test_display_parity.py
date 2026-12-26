@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 REPOSITORY_ROOT = ROOT.parent
 TIMETEST_PATH = ROOT / "timertest.py"
 CATALOG_PATH = ROOT / "installer" / "subway_catalog.json"
@@ -47,78 +48,6 @@ runtime = load_runtime_module()
 
 
 class DisplayParityTests(unittest.TestCase):
-    def test_ticker_uses_requested_reference_multiplier(self):
-        self.assertEqual(300.0, runtime.TICKER_SPEED_PX_PER_SECOND)
-        self.assertAlmostEqual(-150.0, runtime.advance_ticker(0.0, 1000.0, 0.5))
-
-    def test_ticker_wraps_without_a_gap_or_frame_dependency(self):
-        self.assertAlmostEqual(-50.0, runtime.advance_ticker(-900.0, 1000.0, 0.5))
-        self.assertEqual(0.0, runtime.advance_ticker(-100.0, 0.0, 1.0))
-
-    def test_departures_get_the_spare_height_and_the_alert_panel_hugs_its_copy(self):
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn("root.grid_rowconfigure(1, weight=1)", source)
-        self.assertIn("root.grid_rowconfigure(2, weight=0)", source)
-        self.assertIn("root.grid_rowconfigure(5, weight=0)", source)
-        # Padding and column count shrank the panels, never the type size.
-        self.assertEqual(10, runtime.SYSTEM_PANEL_PADDING_Y)
-        self.assertEqual(10, runtime.SYSTEM_STAT_FONT_SIZE)
-        self.assertEqual(1, runtime.SYSTEM_STAT_GAP)
-        self.assertEqual(2, runtime.SYSTEM_STAT_COLUMNS)
-        self.assertGreater(runtime.SERVICE_TITLE_GAP, 0)
-        self.assertGreater(runtime.SERVICE_MESSAGE_GAP, runtime.SERVICE_TITLE_GAP)
-        # Cards that were frozen at their first measured height used to crop
-        # anything that later needed more room.
-        self.assertNotIn("pack_propagate(False)", source)
-        # State rides on the card's edge rail, so an ordinary notice no longer
-        # floods the panel amber and shouts over the departures.
-        self.assertIn("rail=GREEN", source)
-        self.assertIn("self.status_card.set_rail(color)", source)
-        self.assertNotIn("STATUS_CARD_ALERT", source)
-
-    def test_service_copy_and_arrival_type_keep_their_sizes(self):
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn(
-            'self.status_main = self.wrapping_label(status_inner, "Checking service...", 34',
-            source,
-        )
-        self.assertIn('family="DejaVu Sans", size=26, weight="bold"', source)
-        # A single loop builds each arrival row, so MIN cannot drift away from
-        # the countdown beside it. test_text_layout proves it on real metrics.
-        self.assertIn("((38, CYAN), (24, MUTED), (24, MUTED))", source)
-        self.assertIn('value = self.label(arrival_row, "--", size, color, "bold"', source)
-        self.assertIn('arrival_row, "MIN", size,', source)
-
-    def test_no_copy_is_abbreviated_on_its_way_to_the_screen(self):
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("truncate(", source)
-        self.assertIn("def wrapping_label(", source)
-        # A character budget on a numeric field is what used to slice the E off
-        # DUE; widths are measured in pixels from the real font now.
-        self.assertNotIn(", width=3,", source)
-
-    def test_card_chrome_is_drawn_once_by_pillow(self):
-        """Tk can only draw aliased polygons, so the chrome is an image.
-
-        It has to stay an image built on resize and cached by its key. Rebuilding
-        it per frame would cost more than the aliased polygons it replaced.
-        """
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn("def render_card_surface(", source)
-        self.assertIn("ImageTk.PhotoImage(image)", source)
-        self.assertIn("if key == self._surface_key:", source)
-        # Corner masks and route bullets are cached, not redrawn per card.
-        self.assertIn("_CORNER_CACHE", source)
-        self.assertIn("self._icon_cache", source)
-        self.assertEqual(18, runtime.CARD_RADIUS)
-
-    def test_periodic_work_is_spread_out_and_cached(self):
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertGreaterEqual(runtime.NETWORK_IDENTITY_REFRESH_SECONDS, 60)
-        self.assertIn('"trains": requests.Session()', source)
-        self.assertIn("self.after(2_500, self.refresh_weather)", source)
-        self.assertIn("self.after(5_000, self.refresh_status)", source)
-
     def test_system_health_only_shows_password_for_setup_hotspot(self):
         self.assertEqual(
             (
@@ -138,7 +67,7 @@ class DisplayParityTests(unittest.TestCase):
         source = TIMETEST_PATH.read_text(encoding="utf-8")
         clock_method = source[
             source.index("    def _tick_clock"):
-            source.index("    def _get_total_net_bytes")
+            source.index("    def _fetch")
         ]
         self.assertEqual(5, runtime.HEARTBEAT_INTERVAL_SECONDS)
         self.assertIn("self._mark_alive()", clock_method)
@@ -154,19 +83,14 @@ class DisplayParityTests(unittest.TestCase):
             self.assertTrue(heartbeat.is_file())
             self.assertGreater(dashboard._last_heartbeat, 0.0)
 
-    def test_unchanged_status_and_flash_colors_do_not_redraw(self):
-        source = TIMETEST_PATH.read_text(encoding="utf-8")
-        self.assertIn("if signature == previous_signature:", source)
-        self.assertIn('if card_dict["_tier_color"] == color:', source)
-        self.assertIn('if card["_times"] == times_key:', source)
-        self.assertIn("if self._system_values.get(key) != value[key]:", source)
-        status_method = source[source.index("    def _set_status"):source.index("    def _drain_events")]
-        self.assertNotIn("update_idletasks", status_method)
-
-    def test_large_weather_query_matches_mini_units_and_reference(self):
-        self.assertEqual((40.5749, -73.9859), (runtime.LATITUDE, runtime.LONGITUDE))
+    def test_station_weather_coverage(self):
+        routes = json.loads(CATALOG_PATH.read_text())["routes"]
+        for route in routes:
+            for station in route["stations"]:
+                lat, lon = runtime.LOCATIONS[station["station_id"]]
+                self.assertTrue(40 < lat < 41 and -75 < lon < -73)
         self.assertIn("wind_speed_unit=mph", runtime.WEATHER_URL)
-        self.assertIn("timezone=America%2FNew_York", runtime.WEATHER_URL)
+        self.assertIn("timezone=auto", runtime.WEATHER_URL)
 
     def test_large_and_mini_route_station_catalogs_match(self):
         header = MINI_CATALOG_PATH.read_text(encoding="utf-8")

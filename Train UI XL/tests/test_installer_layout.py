@@ -181,15 +181,19 @@ class InstallerLayoutTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
 
     def test_installed_launcher_recovers_a_frozen_or_exited_app(self):
+        kiosk = (APP_ROOT/"installer/kiosk.sh").read_text()
+        supervisor = (APP_ROOT/"installer/supervisor.py").read_text()
         for launcher in (self.installer, self.image_launcher):
-            with self.subTest(launcher="installer" if launcher is self.installer else "image"):
-                self.assertIn("TRAINUI_HEARTBEAT_FILE", launcher)
-                self.assertIn("HEARTBEAT_TIMEOUT_SECONDS=45", launcher)
-                self.assertIn("MAX_RUNTIME_SECONDS=86400", launcher)
-                self.assertIn("Clock heartbeat was stale", launcher)
-                self.assertIn("Daily preventive restart", launcher)
-                self.assertIn("kill -KILL", launcher)
-                self.assertIn("restarting in 3 seconds", launcher)
+            self.assertIn("installer/kiosk.sh", launcher)
+            self.assertNotIn("wait_for_mta", launcher)
+        self.assertIn("TRAINUI_HEARTBEAT_FILE", kiosk)
+        self.assertIn("supervisor.py", kiosk)
+        self.assertIn("HEARTBEAT_TIMEOUT = 45", supervisor)
+        self.assertIn("proc.kill()", supervisor)
+        self.assertNotIn("MAX_RUNTIME_SECONDS", kiosk)
+        for name in ("installer/kiosk.sh", "installer/supervisor.py", "board.py", "stations.json"):
+            self.assertIn(name, self.image_build)
+            self.assertTrue((APP_ROOT/name).exists())
 
     def test_full_pi_hang_enables_the_hardware_watchdog(self):
         self.assertIn("RuntimeWatchdogSec=2min", self.runtime_watchdog)
@@ -356,7 +360,7 @@ class InstallerLayoutTests(unittest.TestCase):
                 self.assertIn(expected, self.image_stage)
         self.assertIn("--initial", self.installer)
         self.assertIn("/run/trainui/display-sleep-v2", self.installer)
-        self.assertIn("/run/trainui/display-sleep-v2", self.image_launcher)
+        self.assertIn("/run/$name/display-sleep-v2", (APP_ROOT/"installer/kiosk.sh").read_text())
         self.assertIn('LEGACY_SLEEP_MARKER="$STATE_DIR/scheduled-sleep"', self.display_power)
         self.assertIn('touch "$LEGACY_SLEEP_MARKER"', self.display_power)
         self.assertIn("wlopm --off '*'", self.display_power)

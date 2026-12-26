@@ -1,4 +1,4 @@
-"""Render both boards with real Tk and prove that no text is cut off.
+"""Render the Trackside board with real Tk and prove that no text is cut off.
 
 The display is a 1024x600 panel rotated 270 degrees, so the app lays out at
 600x1024. Every check here uses real font metrics against a real widget tree;
@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - environment without Tk
 
 XL_ROOT = Path(__file__).resolve().parents[1]
 RUNTIMES = {
-    "regular": XL_ROOT / "timertest.py",
+    # The XL renderer uses measured Pillow bands, tested in test_board.py.
     "trackside": XL_ROOT / "Train UI XL Trackside" / "timertest.py",
 }
 # The rotated panel, and one larger screen for headroom.
@@ -303,17 +303,6 @@ class TextLayoutTests(unittest.TestCase):
                         )
                     self.settle(app)
                     self.assertEqual(before, len(app.tk.call("font", "names")))
-
-    def test_service_panel_does_not_absorb_the_spare_height(self):
-        """The alert box hugs its copy instead of stretching to fill the board."""
-        runtime = self.runtimes["regular"]
-        with self.dashboard(runtime, "600x1024", 4 / 3) as (app, _condition):
-            compact = app.status_card.winfo_height()
-            app.geometry("600x1280")
-            self.settle(app)
-            self.assertEqual(compact, app.status_card.winfo_height())
-            self.assert_all_text_visible(app)
-
 
 if __name__ == "__main__":
     unittest.main()

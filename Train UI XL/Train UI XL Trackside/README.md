@@ -34,6 +34,13 @@ Choose the train and station, then answer `Y` or `N` for daily display sleep.
 Enter times as exactly four digits in 24-hour `HHMM` format: `2300` is 11:00
 PM, `0800` is 8:00 AM, and `2400` is midnight.
 
+## Automatic updates
+
+After upgrading an older installation, reboot once to load the new launcher.
+Trackside follows [the XL update schedule](../README.md#automatic-dashboard-updates)
+using its own runtime, schedule and release history. Its installer includes the
+shared launcher and supervisor from the parent XL installer directory.
+
 ## Commands
 
 ```bash

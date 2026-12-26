@@ -20,6 +20,22 @@
 
 I built Train UI XL around a Raspberry Pi Zero W and a 10.1-inch screen. It shows arrivals, service alerts, weather, time, and Pi health, then starts itself whenever the Pi boots.
 
+The portrait dashboard uses a 600 × 1024 canvas. The clock and station appear before
+the network connects. The bridge train advances with the nearest countdown. Mint marks a
+train due within two minutes. Amber marks a reported delay or an active advisory.
+Delay minutes only appear when supplied by the feed. Long service alerts advance a page
+every ten seconds. Arrivals expire two minutes after the feed timestamp.
+
+Weather comes from [Open-Meteo](https://open-meteo.com/) at the selected station.
+The coordinate lookup in `stations.json` uses stop positions from the
+[MTA subway GTFS feed](https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip).
+To show the weather somewhere else, put a file called `weather.json` next to the
+station's `config.json`, for example in `~/.config/trainui/`, then restart the app.
+
+```json
+{"latitude": 40.58884, "longitude": -73.98377}
+```
+
 ### Trackside edition
 
 [Train UI XL Trackside](Train%20UI%20XL%20Trackside/) is the separate bar-commissioned
@@ -134,6 +150,34 @@ Run the same command again. Normal reruns use the fast update path: they downloa
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/main/Train%20UI%20XL/installer/install.sh | bash
 ```
+
+## Automatic dashboard updates
+
+Devices running a previous installer need the updated installer once, followed by
+one reboot so the desktop loads the new launcher. Set the Pi's local time zone
+with `raspi-config`. The regular XL, XL image and Trackside share a supervisor.
+Each installation checks `AloeVeraZ/TrainUI` on `main` at startup and every hour.
+
+- The last working dashboard starts independently of Wi-Fi. A previously staged
+  version can start offline. A new version found in the first four minutes of
+  startup can take effect immediately.
+- After startup, a tested update waits for the configured sleep interval or the
+  wake minute. With sleep disabled, it activates between 00:00 and 00:10 local
+  time. Only the dashboard process restarts.
+- The supervisor fetches a fixed list of files over HTTPS at one GitHub commit.
+  It checks that the requirements match and smoke-tests the candidate as the
+  desktop user. The visible clock must keep advancing through a 75-second trial.
+  An early crash, missing heartbeat for 45 seconds or interrupted trial restores
+  the previous app. A rejected commit stays blocked until a different build.
+- The XL runtime includes `timertest.py`, `board.py` and `stations.json`. Trackside
+  has its own `timertest.py`. Neither updater modifies the local checkout, system
+  services, station selection or sleep schedule. New dependencies, launcher changes
+  and system setup still require the installer. Protect write access to `main`
+  because a published runtime runs as the Pi desktop user.
+- Look in `~/.local/state/trainui/releases/` for the pending and active revision
+  files. Trackside uses `~/.local/state/trainui-trackside/releases/`. An absent
+  active revision means the installed copy is in use. The Pi image writes logs
+  to `~/.local/state/trainui/trainui.log`.
 
 ## Commands
 

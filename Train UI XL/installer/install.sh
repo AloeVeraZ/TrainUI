@@ -22,6 +22,8 @@ GTFS_WHEEL_SHA256="0a9b57a103a5401895b65b6051344003b5fb213523ea4383596be017e6d67
 RUNTIME_SPARSE_PATHS=(
     "/.gitignore"
     "/Train UI XL/timertest.py"
+    "/Train UI XL/board.py"
+    "/Train UI XL/stations.json"
     "/Train UI XL/requirements.txt"
     "/Train UI XL/installer/"
 )
@@ -146,6 +148,7 @@ SYSTEM_PACKAGES=(
     rfkill
     wlopm
     wlr-randr
+    unclutter
     x11-xserver-utils
 )
 
@@ -498,217 +501,27 @@ else
     printf '%s\n' "$requirements_hash" > "$DEPENDENCY_STAMP"
 fi
 
-main_source_hash="$(sha256sum "$MAIN_FILE" | awk '{print $1}')"
+main_source_hash="$(cat "$MAIN_FILE" "$APP_DIR/board.py" "$APP_DIR/stations.json" "$APP_DIR/installer/supervisor.py" | sha256sum | awk '{print $1}')"
 if [ -f "$MAIN_SOURCE_STAMP" ] && \
    [ "$(cat "$MAIN_SOURCE_STAMP")" = "$main_source_hash" ]; then
     say "TrainUI code is unchanged; skipping Python validation."
 else
     say "Checking the updated TrainUI code..."
-    "$VENV_DIR/bin/python" -m py_compile "$MAIN_FILE"
+    "$VENV_DIR/bin/python" -m py_compile "$MAIN_FILE" "$APP_DIR/board.py" "$APP_DIR/installer/supervisor.py"
+    TRAINUI_CONFIG="$TRAINUI_CONFIG_FILE" "$VENV_DIR/bin/python" "$MAIN_FILE" --smoke-test
     printf '%s\n' "$main_source_hash" > "$MAIN_SOURCE_STAMP"
 fi
 
 say "Creating the persistent 270-degree launcher..."
 
-cat > "$RUNNER" <<EOF
+cat > "$RUNNER.new" <<EOF
 #!/usr/bin/env bash
-set -u
-
-APP_DIR="$APP_DIR"
-PYTHON="$VENV_DIR/bin/python"
-MAIN_FILE="$MAIN_FILE"
-LOG_FILE="$LOG_FILE"
-CONFIG_FILE="$TRAINUI_CONFIG_FILE"
-
-export TRAINUI_CONFIG="\$CONFIG_FILE"
-export PYTHONUNBUFFERED=1
-
-# This lives in tmpfs, not on the microSD card. timertest.py refreshes it from
-# the same callback that updates the visible clock.
-HEARTBEAT_FILE="\${XDG_RUNTIME_DIR:-/tmp}/trainui-\${UID}.heartbeat"
-HEARTBEAT_TIMEOUT_SECONDS=45
-MAX_RUNTIME_SECONDS=86400
-SCHEDULE_SLEEP_MARKER="$SCHEDULE_SLEEP_MARKER"
-export TRAINUI_HEARTBEAT_FILE="\$HEARTBEAT_FILE"
-
-mkdir -p "\$APP_DIR"
-
-# Prevent two desktop autostart mechanisms from opening duplicate windows.
-exec 9>"\$APP_DIR/.trainui.lock"
-flock -n 9 || exit 0
-
-printf '\n===== TrainUI startup: %s =====\n' "\$(date)" >> "\$LOG_FILE"
-
-rotate_display() {
-    local output=""
-
-    # Current Raspberry Pi OS: Wayland/labwc.
-    if command -v wlr-randr >/dev/null 2>&1; then
-        for _ in \$(seq 1 30); do
-            output="\$(wlr-randr 2>/dev/null | awk '/^[^[:space:]]/ {print \$1; exit}')"
-
-            if [ -n "\$output" ] && \
-               wlr-randr --output "\$output" --transform 270 >> "\$LOG_FILE" 2>&1; then
-                echo "Rotated \$output to 270 degrees." >> "\$LOG_FILE"
-                return 0
-            fi
-
-            sleep 1
-        done
-    fi
-
-    # Fallback for older Raspberry Pi OS using X11. "left" is 270 degrees.
-    if command -v xrandr >/dev/null 2>&1; then
-        for _ in \$(seq 1 30); do
-            output="\$(xrandr --query 2>/dev/null | awk '/ connected/{print \$1; exit}')"
-
-            if [ -n "\$output" ] && \
-               xrandr --output "\$output" --rotate left >> "\$LOG_FILE" 2>&1; then
-                echo "Rotated \$output to 270 degrees." >> "\$LOG_FILE"
-                return 0
-            fi
-
-            sleep 1
-        done
-    fi
-
-    echo "WARNING: Display rotation could not be applied." >> "\$LOG_FILE"
-    return 0
-}
-
-wait_for_mta() {
-    for _ in \$(seq 1 30); do
-        if "\$PYTHON" - <<'PY' >/dev/null 2>&1
-import socket
-
-connection = socket.create_connection(("api-endpoint.mta.info", 443), timeout=2)
-connection.close()
-PY
-        then
-            echo "MTA server connection available." >> "\$LOG_FILE"
-            return 0
-        fi
-
-        sleep 1
-    done
-
-    echo "MTA server was not reachable yet; starting TrainUI anyway." >> "\$LOG_FILE"
-    return 0
-}
-
-keep_display_awake() {
-    while true; do
-        if [ -e "\$SCHEDULE_SLEEP_MARKER" ]; then
-            sleep 2
-            continue
-        fi
-
-        # X11: disable the screensaver and DPMS, then wake the display.
-        if command -v xset >/dev/null 2>&1; then
-            xset s off >/dev/null 2>&1 || true
-            xset s noblank >/dev/null 2>&1 || true
-            xset -dpms >/dev/null 2>&1 || true
-            xset dpms force on >/dev/null 2>&1 || true
-        fi
-
-        # Wayland/labwc: re-enable an output only if it became disabled.
-        if command -v wlr-randr >/dev/null 2>&1; then
-            display_state="\$(wlr-randr 2>/dev/null || true)"
-            if printf '%s\n' "\$display_state" | grep -q 'Enabled: no'; then
-                printf '%s\n' "\$display_state" |
-                    awk '/^[^[:space:]]/ {print \$1}' |
-                    while IFS= read -r display_output; do
-                        [ -n "\$display_output" ] || continue
-                        wlr-randr --output "\$display_output" --on \
-                            >> "\$LOG_FILE" 2>&1 || true
-                    done
-            fi
-        fi
-
-        sleep 30
-    done
-}
-
-cd "\$APP_DIR"
-keep_display_awake &
-display_watchdog_pid=\$!
-app_pid=""
-startup_ready=false
-
-stop_app() {
-    [ -n "\$app_pid" ] || return 0
-    kill "\$app_pid" 2>/dev/null || return 0
-
-    for _ in \$(seq 1 5); do
-        kill -0 "\$app_pid" 2>/dev/null || return 0
-        sleep 1
-    done
-
-    kill -KILL "\$app_pid" 2>/dev/null || true
-}
-
-cleanup() {
-    stop_app
-    kill "\$display_watchdog_pid" 2>/dev/null || true
-    rm -f "\$HEARTBEAT_FILE"
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
-
-# Keep the desktop session and display environment alive while supervising the
-# Python process. A stopped clock, crash, or once-daily maintenance recycle all
-# recover here without rebooting or waiting for another login.
-while true; do
-    if [ "\$startup_ready" = false ]; then
-        rotate_display
-        wait_for_mta
-        startup_ready=true
-    fi
-
-    rm -f "\$HEARTBEAT_FILE"
-    app_started_at="\$(date +%s)"
-    restart_reason="TrainUI exited"
-
-    "\$PYTHON" "\$MAIN_FILE" >> "\$LOG_FILE" 2>&1 &
-    app_pid=\$!
-    echo "TrainUI process \$app_pid started." >> "\$LOG_FILE"
-
-    while kill -0 "\$app_pid" 2>/dev/null; do
-        sleep 2
-
-        now="\$(date +%s)"
-        heartbeat_at="\$app_started_at"
-        if [ -e "\$HEARTBEAT_FILE" ]; then
-            heartbeat_at="\$(stat -c %Y "\$HEARTBEAT_FILE" 2>/dev/null || echo "\$app_started_at")"
-        fi
-
-        if [ "\$((now - heartbeat_at))" -gt "\$HEARTBEAT_TIMEOUT_SECONDS" ]; then
-            restart_reason="Clock heartbeat was stale for more than \${HEARTBEAT_TIMEOUT_SECONDS}s"
-            stop_app
-            break
-        fi
-
-        if [ "\$((now - app_started_at))" -ge "\$MAX_RUNTIME_SECONDS" ]; then
-            restart_reason="Daily preventive restart"
-            stop_app
-            break
-        fi
-    done
-
-    if wait "\$app_pid"; then
-        exit_code=0
-    else
-        exit_code=\$?
-    fi
-    printf '%s (exit %s); restarting in 3 seconds.\n' \
-        "\$restart_reason" "\$exit_code" >> "\$LOG_FILE"
-    app_pid=""
-    rm -f "\$HEARTBEAT_FILE"
-    sleep 3
-done
+export TRAINUI_CONFIG="$TRAINUI_CONFIG_FILE"
+export TRAINUI_LOG_FILE="$LOG_FILE"
+exec bash "$APP_DIR/installer/kiosk.sh"
 EOF
-
-chmod +x "$RUNNER"
+chmod +x "$RUNNER.new"
+mv -f "$RUNNER.new" "$RUNNER"
 
 say "Configuring optional daily display sleep..."
 if [ -t 1 ] && [ -r /dev/tty ]; then
@@ -833,7 +646,7 @@ say "Installation complete."
 echo "The Pi will reboot to finish the first-time system setup."
 echo "TrainUI will start automatically at 270 degrees."
 echo "A frozen TrainUI process restarts automatically within about one minute."
-echo "The application is also recycled once daily and the Pi hardware watchdog is enabled."
+echo "Automatic dashboard updates and the Pi hardware watchdog are enabled."
 if [ "$WIFI_SETUP_ENABLED" = true ]; then
     echo "Wi-Fi fallback: join TrainUI with password TRAINUI1 after 30 seconds offline."
     echo "Wi-Fi setup page: http://10.42.0.1"
@@ -851,6 +664,7 @@ else
     echo "TrainUI will reload the updated code and configuration now."
     echo "Daily display sleep: run trainui-schedule to change it later."
     echo "Runtime log: $LOG_FILE"
-    pkill -TERM -u "$(id -u)" -f '/timertest[.]py([[:space:]]|$)' \
+    echo "After upgrading from the legacy launcher, reboot once to enable automatic updates."
+    pkill -TERM -u "$(id -u)" -f '/(Train UI XL/installer/supervisor[.]py trainui|Train UI XL/timertest[.]py)$' \
         2>/dev/null || true
 fi

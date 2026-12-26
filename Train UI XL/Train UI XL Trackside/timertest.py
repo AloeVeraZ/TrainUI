@@ -26,6 +26,16 @@ try:
 except ImportError:  # pragma: no cover - the installer ships python3-pil
     Image = ImageChops = ImageDraw = ImageTk = None
 
+def panel_photo(image, master=None):
+    # Older Pillow builds can segfault when their Tk 8 bridge is loaded by Tk 9.
+    # Use Tk's native binary PPM reader there. Pi OS Tk 8 keeps the fast path.
+    if tk.TkVersion >= 9:
+        header = f"P6\n{image.width} {image.height}\n255\n".encode()
+        pixels = image.convert("RGB").tobytes()
+        return tk.PhotoImage(master=master, data=header + pixels, format="PPM")
+    return ImageTk.PhotoImage(image, master=master)
+
+
 # ---- Configuration -------------------------------------------------------
 TEST_CONFIG = {
     "schema_version": 1,
@@ -136,7 +146,7 @@ WEATHER_ICON_SIZE = 28
 UNIT_FADE = 0.5
 
 # Uniform Separation Gap
-GAP = 12
+GAP = 9
 SYSTEM_PANEL_PADDING_Y = 10
 SYSTEM_STAT_FONT_SIZE = 10
 SYSTEM_STAT_GAP = 1
@@ -478,18 +488,20 @@ def parse_arrivals(content, route_ids, stop_ids, now=None):
     feed = gtfs_realtime_pb2.FeedMessage()
     feed.ParseFromString(content)
     current_time = int(time.time()) if now is None else int(now)
+    if not feed.IsInitialized() or not -90 <= current_time - feed.header.timestamp < 120:
+        raise ValueError("Stale or invalid arrivals")
     result = {stop_id: [] for stop_id in stop_ids}
     for entity in feed.entity:
         if not entity.HasField("trip_update"):
             continue
         trip = entity.trip_update.trip
-        if trip.route_id and trip.route_id not in route_ids:
+        if trip.route_id not in route_ids or trip.schedule_relationship == trip.CANCELED:
             continue
         for stop in entity.trip_update.stop_time_update:
-            if stop.stop_id not in result:
+            if stop.stop_id not in result or stop.schedule_relationship in (stop.SKIPPED, stop.NO_DATA):
                 continue
             stamp = stop.arrival.time or stop.departure.time
-            if stamp:
+            if stamp >= current_time - 20:
                 result[stop.stop_id].append(max(0, (stamp - current_time + 30) // 60))
     return {key: sorted(set(value))[:3] for key, value in result.items()}
 
@@ -564,7 +576,7 @@ class RoundedCard(tk.Canvas):
             CARD_RIM, self.cget("bg"), self.rail_color,
         )
         # The PhotoImage has to stay referenced or Tk renders an empty canvas.
-        self._surface = ImageTk.PhotoImage(image)
+        self._surface = panel_photo(image)
         if self._surface_item is None:
             self._surface_item = self.create_image(
                 0, 0, anchor="nw", image=self._surface, tags="card_bg",
@@ -774,7 +786,7 @@ class Dashboard(tk.Tk):
         key = ("disc", size, color)
         disc = self._icon_cache.get(key)
         if disc is None:
-            disc = self._icon_cache[key] = ImageTk.PhotoImage(
+            disc = self._icon_cache[key] = panel_photo(
                 render_disc(size, color, GLASS_CARD)
             )
         return disc
@@ -787,7 +799,7 @@ class Dashboard(tk.Tk):
         key = ("weather", size, kind)
         icon = self._icon_cache.get(key)
         if icon is None:
-            icon = self._icon_cache[key] = ImageTk.PhotoImage(
+            icon = self._icon_cache[key] = panel_photo(
                 render_weather_icon(kind, size, GLASS_CARD)
             )
         return icon
@@ -932,7 +944,7 @@ class Dashboard(tk.Tk):
         # A pulsing dot beside "LIVE" already says this feed is live. The longer
         # wording drove this column wide enough to squeeze the station name into
         # three broken lines.
-        self.live = self.label(live_frame, spaced("LIVE"), 11, CYAN, "bold")
+        self.live = self.label(live_frame, spaced("SYNC"), 11, CYAN, "bold")
         self.live.pack(side="left")
 
         clock_width = max(220, self.layout_width * 3 // 5 - 72)
@@ -1018,7 +1030,7 @@ class Dashboard(tk.Tk):
             icon_canvas.item = icon_canvas.create_image(0, 0, anchor="nw")
             day_label = self.label(row_frame, "---", 18, WHITE, "bold", anchor="w")
             day_label.grid(row=0, column=1, sticky="nw")
-            condition_label = self.wrapping_label(row_frame, "Loading...", 16, MUTED, "bold")
+            condition_label = self.wrapping_label(row_frame, "Loading...", 14, MUTED, "bold")
             condition_label.grid(row=0, column=2, sticky="new", padx=(10, 6))
             temperature_label = self.label(row_frame, "-- / --°F", 20, CYAN, "bold", anchor="e")
             temperature_label.grid(row=0, column=3, sticky="ne")
@@ -1268,7 +1280,7 @@ class Dashboard(tk.Tk):
         self._apply_tier_flashing(self.north, self.north_minutes, flash_red, flash_blue)
         self._apply_tier_flashing(self.south, self.south_minutes, flash_red, flash_blue)
 
-        self.after(33, self._animate_led_breathing)
+        self.after(180, self._animate_led_breathing)
 
     def _tick_clock(self):
         now = datetime.now()
@@ -1416,11 +1428,16 @@ class Dashboard(tk.Tk):
                 break
             self.background_jobs.discard(kind)
             if error:
+                self.last_updated = None
                 self.footer.config(text="LAST UPDATE FAILED - RETRYING AUTOMATICALLY")
                 if kind == "trains":
+                    self.live.config(text=spaced("OFFLINE"), fg=AMBER)
                     self.arrival_error = error
+                    self._apply_arrivals(self.north, [], is_north=True)
+                    self._apply_arrivals(self.south, [], is_north=False)
                 continue
             if kind == "trains":
+                self.live.config(text=spaced("LIVE"), fg=CYAN)
                 self.arrival_error = None
                 self._apply_arrivals(self.north, value[NORTH_STOP_ID], is_north=True)
                 self._apply_arrivals(self.south, value[SOUTH_STOP_ID], is_north=False)

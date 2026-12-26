@@ -624,7 +624,7 @@ class NetworkManager:
                         config["last_error"] = f"Saved Wi-Fi retry: {error}"
                         save_config(config)
                     next_connection_attempt = time.monotonic() + 5
-            self._sleep(1)
+            self._sleep(5 if mode in {"client", "ethernet"} else 1)
 
 
 def render_setup_page(error: str = "") -> str:
