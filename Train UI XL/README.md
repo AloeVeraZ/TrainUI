@@ -239,6 +239,35 @@ Scheduled sleep powers down only the display. The desktop stays logged in and Tr
 | Wi-Fi fails | Use 2.4 GHz, or join the setup hotspot after 30 seconds. |
 | Rotation is wrong | Mount the screen at 270 degrees and rerun the installer. |
 
+### Brief HDMI blackouts on a fixed Mainline panel
+
+If the picture drops for a second while the app keeps running, check the
+display cable, power supply and kernel log. Repeated HDMI or ELD messages
+at the same time as a blackout can point to display detection. They do
+not establish that the panel itself is healthy.
+
+For a Pi Zero W dedicated to a single 1024 × 600 HDMI screen, this optional
+service keeps the connector detected and reuses the panel's display timings.
+It reads and validates the attached panel's EDID at each boot. It leaves the
+mode, rotation and scheduled sleep commands alone. The service needs the
+Raspberry Pi VC4 driver and the DRM debug interface. It refuses an invalid
+panel, multiple HDMI ports or a preexisting override.
+
+From a checkout of the `main` branch, run these commands in `Train UI XL`.
+The dashboard updater cannot install a system service.
+
+```bash
+sudo install -D -m 0644 installer/fixed_panel.py /usr/local/lib/trainui/fixed_panel.py
+sudo install -m 0644 installer/systemd/trainui-fixed-panel.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now trainui-fixed-panel.service
+systemctl status trainui-fixed-panel.service
+```
+
+Before changing screens, restore normal detection with
+`sudo systemctl disable --now trainui-fixed-panel.service`.
+This workaround cannot correct a loose cable or a power interruption.
+
 ## Development
 
 ```bash

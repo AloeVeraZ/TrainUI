@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the fixed Train UI XL Mainline HDMI panel detected
+After=display-manager.service
+ConditionPathExists=/sys/module/vc4/parameters/force_hotplug
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/trainui/fixed_panel.py start
+ExecStop=/usr/bin/python3 -I /usr/local/lib/trainui/fixed_panel.py stop
+
+[Install]
+WantedBy=graphical.target
