@@ -61,8 +61,9 @@ class Board(unittest.TestCase):
         self.assertTrue(track.TRAIN_URL.endswith("gtfs-si"))
         stops = (track.NORTH_STOP_ID, track.SOUTH_STOP_ID)
         f = pb.FeedMessage.FromString(feed(5000))
-        for index, (route, stop) in enumerate((("SI", "S22N"), ("SI", "S22S"),
-                                               ("SI", "S21S"), ("D", "S22N"))):
+        for index, (route, stop) in enumerate(
+            (("SI", "S22N"), ("SI", "S22S"), ("SI", "S21S"), ("D", "S22N"))
+        ):
             update = f.entity.add(id=str(10 + index)).trip_update
             update.trip.trip_id = str(10 + index)
             update.trip.route_id = route
@@ -178,6 +179,51 @@ class Board(unittest.TestCase):
         app.Dashboard._move_train(win)
         self.assertEqual(win.position, -board.TRAIN_WIDTH)
         win.after.assert_called_with(1000, win._move_train)
+
+    def test_cached_alerts_do_not_regress_and_recover(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "service.json"
+            history = track.ServiceHistory(path)
+            self.assertEqual(history.snapshot, (0, None))
+            history.update((5000, ()), 5000)
+            self.assertIsNone(history.last_known(5899))
+            self.assertIsNotNone(history.last_known(5900))
+            history.update(None, 5010)
+            saved = history.last_known(5010)
+            self.assertTrue(saved)
+            history = track.ServiceHistory(path)
+            self.assertEqual(history.snapshot, (5000, ()))
+            self.assertEqual(history.last_known(5010), saved)
+            history.update((4900, ("Earlier",)), 5020)
+            self.assertEqual(history.snapshot, (5000, ()))
+            history.update((5030, ("Signal delay",)), 5030)
+            self.assertIsNone(history.last_known(5030))
+            self.assertEqual(track.ServiceHistory(path).snapshot, (5030, ("Signal delay",)))
+            with patch.object(track, "SERVICE_SCOPE", ["other"]):
+                self.assertEqual(track.ServiceHistory(path).snapshot, (0, None))
+            path.write_text("invalid")
+            self.assertEqual(track.ServiceHistory(path).snapshot, (0, None))
+
+    def test_late_first_report_uses_original_time(self):
+        f = pb.FeedMessage()
+        f.header.gtfs_realtime_version = "2.0"
+        f.header.timestamp = 5000
+        alert = f.entity.add(id="1").alert
+        alert.informed_entity.add(stop_id=track.NORTH_STOP_ID)
+        alert.active_period.add(start=4900, end=5100)
+        alert.header_text.translation.add(text="Service delay", language="en")
+        value = track.alerts(f.SerializeToString(), 7000)
+        self.assertEqual(value, (5000, ("Service delay",)))
+        history = track.ServiceHistory()
+        history.update(value, 7000)
+        self.assertTrue(history.last_known(7000))
+        f.header.timestamp = 7010
+        history.update(track.alerts(f.SerializeToString(), 7010), 7010)
+        self.assertEqual(history.snapshot, (7010, ()))
+        self.assertIsNone(history.last_known(7010))
+        f.header.timestamp = 9000
+        with self.assertRaises(ValueError):
+            track.alerts(f.SerializeToString(), 7010)
 
     def test_alerts_filter_period_and_route(self):
         f = pb.FeedMessage()
@@ -317,7 +363,9 @@ class Board(unittest.TestCase):
                     if runtime is track:
                         self.assertEqual(window.north["next"].cget("text"), "--" if error else "2")
                         self.assertEqual(window.south["next"].cget("text"), "--")
-                        self.assertEqual("FAILED" in window.footer.cget("text"), bool(error))
+                        self.assertEqual(
+                            "ARRIVALS OFFLINE" in window.footer.cget("text"), bool(error)
+                        )
                     else:
                         window._paint()
                         self.assertEqual(len(window.images), 6)

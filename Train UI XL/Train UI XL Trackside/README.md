@@ -14,8 +14,17 @@ Trackside layout can be maintained separately from the main display.
   that fits each portrait card without clipping.
 - The live indicator stays steady. Mint marks the next train when it is five
   minutes away or closer. Amber indicates an offline feed. The board has no
-  flashing countdowns or animated background.
-- The service-change panel is replaced by a five-day weather forecast.
+  flashing countdowns or animated background. Only a miniature train moves
+  along the existing divider during the final five minutes. It pauses for
+  a reported delay and leaves as the next trip replaces a due train. The
+  background stays open until a direction reaches two minutes or DUE. Only
+  that direction receives a rounded highlight.
+- The five-day forecast stays in place. The existing footer shows the SIR
+  service summary. On a timeout or an alert feed at least 15 minutes old,
+  it marks the last known status with the original MTA update time and retries
+  every minute. This report survives restarts in
+  `~/.local/state/trainui-trackside/service.json`. The live indicator and train
+  times use the separate arrivals feed. Outdated predictions are cleared.
 - System health is compact and stays at the bottom with only CPU temperature,
   uptime, IP address, and Wi-Fi connection.
 

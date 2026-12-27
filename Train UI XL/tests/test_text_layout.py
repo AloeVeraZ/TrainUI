@@ -296,6 +296,41 @@ class TextLayoutTests(unittest.TestCase):
             self.assertEqual(str(app.north["next"].cget("fg")), runtime.MINT)
             self.assertEqual(app.north["next"].cget("text"), "DUE")
 
+    def test_train_and_saved_status_use_existing_space(self):
+        runtime = self.runtimes["trackside"]
+        with self.dashboard(runtime, "600x1024", 4 / 3) as (app, _):
+            train = app.north["train"]
+            def layout():
+                return [(w.winfo_x(), w.winfo_y(), w.winfo_width(), w.winfo_height())
+                        for w in (app.north["next"], app.south["next"], app.footer,
+                                  app.forecast_rows[0][0], app.cpu_temp_label)]
+            original = layout()
+            self.assertEqual(app.north["panel"].bg_color, runtime.APPROACH_FILL)
+            self.assertEqual(app.south["panel"].bg_color, runtime.BG)
+            self.assertEqual(app.weather_card.bg_color, runtime.BG)
+            app._apply_arrivals(app.north,[3,99,120])
+            self.assertEqual(app.north["panel"].bg_color, runtime.BG)
+            app._apply_arrivals(app.north,[0,99,120])
+            now = int(runtime.time.time())
+            app.events.put(("status", (now - 1200, ("SIR delays",)), None))
+            app._drain_events()
+            self.assertIn("LAST KNOWN SIR DELAYS", app.footer.cget("text"))
+            train.show_trip((now+360,False,"a"))
+            self.assertFalse(train.winfo_manager())
+            train.show_trip((now+180,False,"a"))
+            self.settle(app)
+            self.assertEqual(train.winfo_manager(),"place")
+            self.assertEqual(layout(),original)
+            old_x=train.x
+            train.show_trip((now+60,True,"a"))
+            self.assertEqual(train.x,old_x)
+            train.show_trip(None)
+            self.assertFalse(train.winfo_manager())
+            app.events.put(("status",(now,()),None))
+            app._drain_events()
+            self.assertIn("GOOD SERVICE", app.footer.cget("text"))
+            self.assertNotIn("LAST KNOWN",app.footer.cget("text"))
+
     def test_due_is_never_shortened_to_fit(self):
         for name, runtime in self.runtimes.items():
             with self.subTest(board=name):

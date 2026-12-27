@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Trackside departure board for New Dorp on the Staten Island Railway."""
 
+import json
 import math
 import os
 import queue
@@ -68,10 +69,9 @@ WIFI_SETUP_PROFILE = "TrainUI-Trackside-Setup"
 # ---- Palette & Geometry Constants ---------------------------------------
 # Use the XL palette with flat surfaces and restrained accents for the bar.
 BG = "#0b111b"
-CARD = "#131d2a"
-BORDER = "#2b3747"
-GLASS_CARD = CARD
-GLASS_BORDER = BORDER
+APPROACH_FILL = "#0d292b"
+GLASS_CARD = BG
+GLASS_BORDER = BG
 SEPARATOR = "#304053"
 WHITE = "#f6f8fc"
 MUTED = "#b6c6d9"
@@ -410,7 +410,97 @@ def format_network_debug(ip_address, wifi_ssid):
     )
 
 
-def parse_arrivals(content, route_ids, stop_ids, now=None):
+ALERT_URL = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/camsys%2Fall-alerts"
+STATION_ID = "S22"
+
+
+# Included in the dashboard script so existing updaters can install it in one release.
+SERVICE_TTL = 900
+SERVICE_SCOPE = [sorted(ROUTE_IDS), STATION_ID, NORTH_STOP_ID, SOUTH_STOP_ID]
+SERVICE_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "trainui-trackside" / "service.json"
+
+
+def alerts(content, now):
+    feed = gtfs_realtime_pb2.FeedMessage.FromString(content)
+    stamp = feed.header.timestamp
+    if (not feed.IsInitialized() or not stamp or stamp > now + 90
+            or feed.header.incrementality != feed.header.FULL_DATASET):
+        raise ValueError("Invalid service snapshot")
+    # A delayed response can still tell us what was in effect when it was issued.
+    at = stamp if now-stamp >= SERVICE_TTL else now
+    messages = []
+    for entity in feed.entity:
+        if entity.is_deleted or not entity.HasField("alert"):
+            continue
+        alert = entity.alert
+        if alert.active_period and not any(
+            p.start <= at and (not p.end or p.end > at) for p in alert.active_period
+        ):
+            continue
+        if not any(
+            i.route_id in ROUTE_IDS or i.stop_id in (NORTH_STOP_ID, SOUTH_STOP_ID, STATION_ID)
+            for i in alert.informed_entity
+        ):
+            continue
+        translations = alert.header_text.translation
+        text = next(
+            (t.text for t in translations if t.language in ("en", "")),
+            translations[0].text if translations else f"{SERVICE_NAME} service change",
+        )
+        messages.append(" ".join(text.split()) or f"{SERVICE_NAME} service change")
+    return stamp, tuple(dict.fromkeys(messages))
+
+
+class ServiceHistory:
+    """Keep the original feed time, including for an explicit all-clear."""
+
+    def __init__(self, path=None):
+        self.path = path
+        self.snapshot = (0, None)
+        self.confirmed = False
+        if path is None:
+            return
+        try:
+            scope, stamp, messages = json.loads(path.read_text())
+            if (scope == SERVICE_SCOPE and type(stamp) is int and 0 < stamp <= time.time()+90
+                    and isinstance(messages, list) and all(isinstance(m,str) for m in messages)):
+                self.snapshot = (stamp,tuple(messages))
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def update(self, value, now):
+        self.confirmed = False
+        if not value:
+            return
+        stamp, messages = value
+        if not 0 < stamp <= now + 90 or stamp < self.snapshot[0]:
+            return
+        self.confirmed = now-stamp < SERVICE_TTL
+        if value == self.snapshot or (not self.confirmed and stamp == self.snapshot[0]):
+            return
+        self.snapshot = value
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps([SERVICE_SCOPE, stamp, messages]))
+            temp.replace(self.path)
+        except OSError:
+            # An unwritable SD card must not prevent in-memory recovery.
+            pass
+
+    def last_known(self, now):
+        stamp, messages = self.snapshot
+        if messages is None or (self.confirmed and -90 <= now-stamp < SERVICE_TTL):
+            return None
+        dt = datetime.fromtimestamp(stamp)
+        date = dt.strftime("%b %d" if dt.year == datetime.fromtimestamp(now).year else "%b %d %Y")
+        return date + ", " + dt.strftime("%I:%M %p").lstrip("0")
+
+
+
+def parse_arrivals(content, route_ids, stop_ids, now=None, *, with_trips=False):
     """Extract the next three arrivals for configured stops from an MTA feed."""
     feed = gtfs_realtime_pb2.FeedMessage()
     feed.ParseFromString(content)
@@ -418,8 +508,9 @@ def parse_arrivals(content, route_ids, stop_ids, now=None):
     if not feed.IsInitialized() or not -90 <= current_time - feed.header.timestamp < 120:
         raise ValueError("Stale or invalid arrivals")
     result = {stop_id: [] for stop_id in stop_ids}
+    leaders = {}
     for entity in feed.entity:
-        if not entity.HasField("trip_update"):
+        if entity.is_deleted or not entity.HasField("trip_update"):
             continue
         trip = entity.trip_update.trip
         if trip.route_id not in route_ids or trip.schedule_relationship == trip.CANCELED:
@@ -427,10 +518,71 @@ def parse_arrivals(content, route_ids, stop_ids, now=None):
         for stop in entity.trip_update.stop_time_update:
             if stop.stop_id not in result or stop.schedule_relationship in (stop.SKIPPED, stop.NO_DATA):
                 continue
-            stamp = stop.arrival.time or stop.departure.time
+            event = stop.arrival if stop.arrival.time else stop.departure
+            stamp = event.time
             if stamp >= current_time - 20:
                 result[stop.stop_id].append(max(0, (stamp - current_time + 30) // 60))
-    return {key: sorted(set(value))[:3] for key, value in result.items()}
+                if stop.stop_id not in leaders or stamp < leaders[stop.stop_id][0]:
+                    delay = event.delay if event.HasField("delay") else entity.trip_update.delay
+                    leaders[stop.stop_id] = (stamp, delay >= 60, trip.trip_id)
+    times = {key: sorted(set(value))[:3] for key, value in result.items()}
+    return (times, leaders) if with_trips else times
+
+
+class MiniTrain(tk.Canvas):
+    """A small overlay on the existing separator. It never requests layout space."""
+    WIDTH = 46
+
+    def __init__(self, parent, divider):
+        super().__init__(parent, height=8, width=self.WIDTH, bg=GLASS_CARD, highlightthickness=0)
+        self.divider = divider
+        self.trip = self.x = self.exit_start = None
+        self.docked = False
+        for left in (0, 16, 32):
+            self.create_rectangle(left, 0, left + 14, 7, fill="#cedce9", outline="")
+            for offset in (2, 6, 10):
+                self.create_rectangle(left+offset, 2, left+offset+3, 4, fill="#293e52", outline="")
+            self.create_rectangle(left, 5, left+14, 7, fill=MINT, outline="")
+            for offset in (2, 10):
+                self.create_rectangle(left+offset, 7, left+offset+2, 8, fill=MUTED, outline="")
+
+    def show_trip(self, trip):
+        if trip is None:
+            self.exit_start = self.x = None
+            self.place_forget()
+        elif self.trip and trip[2] != self.trip[2]:
+            if self.docked and self.x is not None:
+                self.exit_start = time.monotonic()
+                self.exit_x = self.x
+            self.x = None
+        self.trip = trip
+        self.docked = False
+        self.draw_train()
+
+    def draw_train(self):
+        width = self.divider.winfo_width()
+        if self.trip is None or width < self.WIDTH:
+            return
+        if self.exit_start is not None:
+            progress = (time.monotonic()-self.exit_start)/1.2
+            if progress < 1:
+                self.place(in_=self.divider, x=round(self.exit_x+(width-self.exit_x)*progress**2), y=-8)
+                return
+            self.exit_start = None
+        stamp, delayed, _ = self.trip
+        seconds = stamp - int(time.time())
+        if seconds >= 330 or seconds < -20:
+            self.place_forget()
+            return
+        end = width - self.WIDTH
+        target = round(end*min(1,(330-seconds)/301))
+        if self.x is None:
+            self.x = target
+        elif not delayed:
+            self.x = min(end, max(self.x, min(self.x+2,target)))
+        self.docked = seconds < 30
+        self.place(in_=self.divider, x=self.x, y=-8)
+
 
 
 class RoundedCard(tk.Canvas):
@@ -442,7 +594,7 @@ class RoundedCard(tk.Canvas):
     than a pile of canvas items. The work happens on resize, never per frame.
     """
 
-    def __init__(self, parent, bg=CARD, border_color=BORDER, radius=CARD_RADIUS,
+    def __init__(self, parent, bg=BG, border_color=BG, radius=CARD_RADIUS,
                  rail=None, **kwargs):
         super().__init__(parent, bg=parent.cget("bg"), highlightthickness=0,
                          bd=0, **kwargs)
@@ -450,6 +602,7 @@ class RoundedCard(tk.Canvas):
         self.border_color = border_color
         self.rail_color = rail
         self.radius = radius
+        self.rule = None
         self._surface = None
         self._surface_key = None
         self._surface_item = None
@@ -493,6 +646,14 @@ class RoundedCard(tk.Canvas):
         if key == self._surface_key:
             return
         self._surface_key = key
+        if self.bg_color == self.cget("bg") and not self.rail_color:
+            self.delete("card_bg")
+            self._surface = self._surface_item = None
+            if self.rule:
+                y = height - 2 if self.rule == "bottom" else 0
+                self.create_line(14,y,width-14,y,fill=WHITE if y else SEPARATOR,
+                                 width=2 if y else 1,tags="card_bg")
+            return
 
         if Image is None:
             self._draw_without_pillow(width, height)
@@ -577,7 +738,9 @@ class Dashboard(tk.Tk):
 
         self.events = queue.Queue()
         self.background_jobs = set()
+        self.service = ServiceHistory(SERVICE_FILE if start_services else None)
         self.last_updated = "UPDATING..."
+        self.arrival_time = None
         self.arrival_error = None
         self._system_values = {}
         self._weather_values = None
@@ -601,6 +764,7 @@ class Dashboard(tk.Tk):
             self.http_sessions = {
                 "trains": requests.Session(),
                 "weather": requests.Session(),
+                "status": requests.Session(),
             }
             for session in self.http_sessions.values():
                 session.headers.update({"User-Agent": "TrainUI-XL-Trackside/1.0"})
@@ -609,11 +773,13 @@ class Dashboard(tk.Tk):
             self._tick_clock()
             self._drain_events()
             self.refresh_trains()
+            self.after(1000, self._move_trains)
             # Spread CPU, TLS, and protobuf work across separate moments. On the
             # single-core Pi Zero W, starting every job together causes a short
             # but visible delay.
             self.after(1_000, self.refresh_system_stats)
             self.after(2_500, self.refresh_weather)
+            self.after(5_000, self.refresh_service)
 
     def label(self, parent, text="", size=14, color=WHITE, weight="normal", **kwargs):
         # Card padding already supplies the breathing room. Tk's own label
@@ -699,15 +865,15 @@ class Dashboard(tk.Tk):
         label.caption.config(text=caption)
         label.config(text=value)
 
-    def badge_disc(self, size, color):
+    def badge_disc(self, size, color, backdrop=BG):
         """One anti-aliased route bullet, shared by both departure cards."""
         if Image is None:
             return None
-        key = ("disc", size, color)
+        key = ("disc", size, color, backdrop)
         disc = self._icon_cache.get(key)
         if disc is None:
             disc = self._icon_cache[key] = panel_photo(
-                render_disc(size, color, GLASS_CARD)
+                render_disc(size, color, backdrop)
             )
         return disc
 
@@ -837,6 +1003,7 @@ class Dashboard(tk.Tk):
 
         # ---------------- 1. Connected Top Hero Header (Row 0) ----------------
         hero = self.card(root, GLASS_CARD)
+        hero.rule = "bottom"
         hero.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=(0, GAP))
         # The clock keeps exactly the width it measures and the station block
         # takes the remainder. Giving each its own row reads well but costs more
@@ -917,6 +1084,7 @@ class Dashboard(tk.Tk):
 
         # ---------------- 3. Five-day Weather Forecast (Row 2) ----------------
         self.weather_card = self.card(root, GLASS_CARD, GLASS_BORDER)
+        self.weather_card.rule = "top"
         self.weather_card.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(0, GAP))
         weather_inner = tk.Frame(self.weather_card, bg=GLASS_CARD)
         weather_inner.pack(fill="both", expand=True, padx=14, pady=8)
@@ -950,6 +1118,7 @@ class Dashboard(tk.Tk):
 
         # ---------------- 4. Compact System Health (Row 3) ----------------
         self.sys_card = self.card(root, GLASS_CARD)
+        self.sys_card.rule = "top"
         self.sys_card.grid(
             row=3, column=0, columnspan=2,
             sticky="nsew", pady=(0, GAP)
@@ -1025,7 +1194,7 @@ class Dashboard(tk.Tk):
         if disc is None:
             badge.create_oval(2, 2, 34, 34, fill=ROUTE_COLOR, outline="")
         else:
-            badge.create_image(2, 2, anchor="nw", image=disc)
+            badge.create_image(2, 2, anchor="nw", image=disc, tags="badge")
         badge_size = self.fitted_font_size(ROUTE_BADGE, 27, 17, 8)
         badge.create_text(
             18, 18, text=ROUTE_BADGE, fill=ROUTE_TEXT_COLOR,
@@ -1058,7 +1227,8 @@ class Dashboard(tk.Tk):
             (primary_size, WHITE), (secondary_size, MUTED), (secondary_size, MUTED),
         )):
             if index == 1:
-                tk.Frame(timetable, bg=SEPARATOR, height=1).pack(fill="x", pady=(4, 5))
+                divider = tk.Frame(timetable, bg=SEPARATOR, height=1)
+                divider.pack(fill="x", pady=(4, 5))
             arrival_row = tk.Frame(timetable, bg=GLASS_CARD)
             arrival_row.pack(fill="x", expand=True)
             arrival_row.grid_columnconfigure(1, weight=1)
@@ -1074,7 +1244,7 @@ class Dashboard(tk.Tk):
             # label is held to a character budget, so DUE keeps its final E.
             value = self.label(arrival_row, "--", size, color, "bold", anchor="w")
             unit = self.label(
-                arrival_row, "MIN", size, interpolate_color(color, CARD, UNIT_FADE),
+                arrival_row, "MIN", size, interpolate_color(color, BG, UNIT_FADE),
                 "bold", anchor="w",
             )
             widgets = (arrival_row, value, unit)
@@ -1087,6 +1257,9 @@ class Dashboard(tk.Tk):
 
         return {
             "rows": rows,
+            "train": MiniTrain(timetable, divider),
+            "panel": frame,
+            "badge": badge,
             "direction": direction,
             "next": rows[0][1],
             "next_unit": rows[0][2],
@@ -1142,6 +1315,7 @@ class Dashboard(tk.Tk):
             self.clock_hours.config(text=clock_values[0])
             self.clock_mins.config(text=clock_values[1])
             self.date.config(text=clock_values[2])
+        self._service_footer()
         self._mark_alive()
         self.after(1000, self._tick_clock)
 
@@ -1210,6 +1384,18 @@ class Dashboard(tk.Tk):
                 self.events.put((kind, None, str(exc)))
         threading.Thread(target=worker, daemon=True).start()
 
+    def _move_trains(self):
+        interval = 1000
+        if self.winfo_ismapped() and not os.path.exists("/run/trainui-trackside/display-sleep-v2"):
+            for card in (self.north, self.south):
+                train = card["train"]
+                train.draw_train()
+                if train.exit_start is not None:
+                    interval = 70
+                elif train.trip and interval > 500:
+                    interval = 500
+        self.after(interval, self._move_trains)
+
     def refresh_trains(self):
         def fetch():
             response = self.http_sessions["trains"].get(TRAIN_URL, timeout=12)
@@ -1217,10 +1403,36 @@ class Dashboard(tk.Tk):
             return parse_arrivals(
                 response.content,
                 ROUTE_IDS,
-                (NORTH_STOP_ID, SOUTH_STOP_ID),
+                (NORTH_STOP_ID, SOUTH_STOP_ID), with_trips=True,
             )
         self._background("trains", fetch)
         self.after(TRAIN_REFRESH_MS, self.refresh_trains)
+
+    def refresh_service(self):
+        def fetch():
+            response = self.http_sessions["status"].get(ALERT_URL, timeout=12)
+            response.raise_for_status()
+            return alerts(response.content, time.time())
+        self._background("status", fetch)
+
+    def _service_footer(self):
+        """Use the existing single line. The header dot tracks arrivals only."""
+        stamp, messages = self.service.snapshot
+        saved = self.service.last_known(time.time())
+        if messages is None:
+            text = "UPDATED AT " + self.arrival_time if self.arrival_time else "CHECKING SERVICE"
+        else:
+            summary = "GOOD SERVICE"
+            if messages:
+                summary = "DELAYS" if any("delay" in m.lower() for m in messages) else "SERVICE ALERT"
+            when = saved or datetime.fromtimestamp(stamp).strftime("%I:%M %p").lstrip("0")
+            prefix = "LAST KNOWN " if saved else ""
+            text = f"{prefix}SIR {summary}   ·   UPDATED {when.upper()}"
+        if self.arrival_error:
+            text = "ARRIVALS OFFLINE   ·   " + text.replace("UPDATED ", "").replace("LAST KNOWN ", "LAST ")
+        if text != self.last_updated:
+            self.last_updated = text
+            self.footer.config(text=text, fg=AMBER if saved or messages or self.arrival_error else DIM)
 
     def refresh_weather(self):
         def fetch():
@@ -1247,16 +1459,35 @@ class Dashboard(tk.Tk):
         self._background("weather", fetch)
         self.after(WEATHER_REFRESH_MS, self.refresh_weather)
 
+    def _highlight(self, card, approaching):
+        """Change only the paint, keeping every measured text and grid position."""
+        panel = card["panel"]
+        fill = APPROACH_FILL if approaching else BG
+        if panel.bg_color == fill:
+            return
+        panel.border_color = fill
+        panel.config(bg=fill)
+        pending = panel.winfo_children()
+        while pending:
+            child = pending.pop()
+            if child is not card["train"].divider:
+                child.configure(bg=fill)
+            pending.extend(child.winfo_children())
+        disc = self.badge_disc(32, ROUTE_COLOR, fill)
+        if disc is not None:
+            card["badge"].itemconfigure("badge", image=disc)
+
     def _apply_arrivals(self, card, times, is_north=True):
         times_key = tuple(times)
         if card["_times"] == times_key:
             return
         card["_times"] = times_key
+        self._highlight(card, bool(times) and times[0] <= 2)
         # Keep the next departure prominent from across the room. Only
         # approaching trains get the XL mint accent. Empty rows stay neutral.
         color = DIM if not times else MINT if times[0] <= 5 else WHITE
         card["next"].config(fg=color)
-        card["next_unit"].config(fg=interpolate_color(color, CARD, UNIT_FADE))
+        card["next_unit"].config(fg=interpolate_color(color, card["panel"].bg_color, UNIT_FADE))
 
         for index, widgets in enumerate(card["rows"]):
             if index < len(times):
@@ -1275,25 +1506,31 @@ class Dashboard(tk.Tk):
             except queue.Empty:
                 break
             self.background_jobs.discard(kind)
+            if kind == "status":
+                self.service.update(None if error else value, time.time())
+                self._service_footer()
+                self.after(180_000 if self.service.confirmed else 60_000, self.refresh_service)
+                continue
             if error:
-                self.last_updated = None
-                self.footer.config(text="LAST UPDATE FAILED - RETRYING AUTOMATICALLY")
                 if kind == "trains":
                     self._set_feed_status("OFFLINE", AMBER)
                     self.arrival_error = error
+                    self._service_footer()
+                    self.north["train"].show_trip(None)
+                    self.south["train"].show_trip(None)
                     self._apply_arrivals(self.north, [], is_north=True)
                     self._apply_arrivals(self.south, [], is_north=False)
                 continue
             if kind == "trains":
                 self._set_feed_status("LIVE", MINT)
                 self.arrival_error = None
+                value, leaders = value if isinstance(value,tuple) else (value,{})
+                self.north["train"].show_trip(leaders.get(NORTH_STOP_ID))
+                self.south["train"].show_trip(leaders.get(SOUTH_STOP_ID))
                 self._apply_arrivals(self.north, value[NORTH_STOP_ID], is_north=True)
                 self._apply_arrivals(self.south, value[SOUTH_STOP_ID], is_north=False)
-                time_str = datetime.now().strftime("%I:%M %p").lstrip("0")
-                updated_text = f"UPDATED AT {time_str}"
-                if updated_text != self.last_updated:
-                    self.last_updated = updated_text
-                    self.footer.config(text=self.last_updated)
+                self.arrival_time = datetime.now().strftime("%I:%M %p").lstrip("0")
+                self._service_footer()
             elif kind == "weather":
                 if value != self._weather_values:
                     self._weather_values = value
