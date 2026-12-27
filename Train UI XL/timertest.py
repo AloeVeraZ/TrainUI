@@ -670,17 +670,16 @@ class Dashboard(tk.Tk):
             item = self._add(x, y, frames[0], "bridge")
             self.traffic.append((item, x, y, speed, frames))
         # Mask the two decks so cars and carriages pass behind the steelwork.
-        for tower in (78, 465):
-            for x in (tower - 11, tower, tower + 11):
-                self.canvas.create_rectangle(
-                    self.train_left + round((x - 2) * scale),
-                    self.train_top + round(151 * scale),
-                    self.train_left + round((x + 3) * scale),
-                    self.train_top + round(199 * scale),
-                    fill=board.INK,
-                    outline="",
-                    tags="bridge",
-                )
+        for x in board.COLUMNS:
+            self.canvas.create_rectangle(
+                self.train_left + round(x * scale),
+                self.train_top + round((board.ROAD_Y - 9) * scale),
+                self.train_left + round((x + 2) * scale),
+                self.train_top + round((board.PATH_Y + 1) * scale),
+                fill=board.STEEL,
+                outline="",
+                tags="bridge",
+            )
         if not self.asleep:
             self._approaches(time.time())
 
@@ -708,16 +707,8 @@ class Dashboard(tk.Tk):
             flash = doors and motion.live and int(now * 1.4) % 2
             if old and old[3:] == (pose, flash):
                 continue
-            if not old or late != old[3][1]:
-                if old:
-                    for item in old[:3]:
-                        self.canvas.delete(item)
-                rail = self._add(
-                    32,
-                    y + 151,
-                    self._photo(("rail", late), board.platform, late),
-                    "approach",
-                )
+            if not old:
+                rail = self._add(32, y + 151, self._photo("rail", board.platform), "approach")
                 car = self._add(x, y + 151, "", "approach")
                 word = self._add(375, y + 57, self._photo("flash", board.here_flash), "approach")
             else:
@@ -730,7 +721,7 @@ class Dashboard(tk.Tk):
                 self.train_left + round(x * self.train_scale),
                 self.train_top + round((y + 151) * self.train_scale),
             )
-            if not old or old[4] != flash or old[3][1] != late:
+            if not old or old[4] != flash:
                 self.canvas.itemconfigure(word, state="normal" if flash else "hidden")
             self.strips[y] = rail, car, word, pose, flash
 

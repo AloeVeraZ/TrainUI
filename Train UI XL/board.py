@@ -66,6 +66,92 @@ PALETTES = {
 }
 
 
+TOWERS = (116, 484)
+ROAD_Y = 168
+TRAIN_Y = ROAD_Y + 3
+TRAIN_WIDTH, TRAIN_HEIGHT = 91, 8
+PATH_Y = TRAIN_Y + TRAIN_HEIGHT + 3
+# The front of each steel column briefly hides vehicles crossing the towers.
+COLUMNS = tuple(x + dx for x in TOWERS for dx in (-6, 5))
+STEEL = "#152437"
+
+
+@lru_cache(maxsize=2)
+def suspension(daylight):
+    """Supersample just the cable lines and latticework once per lighting state."""
+    art = Image.new("RGBA", (1200, 216))
+    pen = ImageDraw.Draw(art)
+    rim = "#69859d" if daylight else "#496b8d"
+    glow = "#dae3ea" if daylight else "#ffdc9c"
+
+    def line(points, color, width=1):
+        pen.line([(round(x * 2), round((y - 106) * 2)) for x, y in points], color, width)
+
+    # The side spans continue past the edges of this view.
+    left, right = TOWERS
+    for start, end in ((left - 310, left), (left, right), (right, right + 310)):
+        points = []
+        for x in range(max(0, start), min(end, 600) + 1):
+            t = (x - start) / (end - start)
+            y = 118 + 4 * t * (1 - t) * (37 if start == left else 44)
+            points.append((x, y))
+            if (x - start) % 8 == 0:
+                line([(x, y), (x, ROAD_Y)], STEEL)
+                line([(x - 0.5, y - 1.5), (x + 0.5, y - 1.5)], glow, 2)
+        line(points, STEEL, 3)
+        line([(x, y + 2) for x, y in points], rim)
+
+    for x in TOWERS:
+        # Open steel bents, paired finials and tapered masonry footings.
+        for y in (121, 132, 143, 154, 185, 194):
+            line([(x - 5, y), (x + 5, y + 10), (x - 5, y + 10), (x + 5, y)], STEEL, 2)
+            line([(x - 5, y + 1), (x + 5, y + 1)], rim)
+        for a in (x - 5.5, x + 5.5):
+            line([(a, 115), (a, 205)], INK, 6)
+            line([(a - 1, 116), (a - 1, 204)], rim, 2)
+            line([(a + 1, 116), (a + 1, 204)], STEEL, 2)
+            line([(a - 2, 116), (a + 2, 116)], STEEL, 4)
+            line([(a, 111), (a, 115)], STEEL, 3)
+            line([(a - 0.5, 111), (a + 0.5, 111)], "#ff795e", 3)
+        line([(x - 7, 119), (x + 7, 119)], INK, 7)
+        line([(x - 7, 117), (x + 7, 117)], rim, 2)
+        line([(x - 3, 119), (x + 3, 119)], glow)
+        for y, w in ((204, 8), (207, 9), (210, 10)):
+            line([(x - w, y), (x + w, y)], STEEL if y == 204 else INK, 6)
+            line([(x - w, y - 1), (x + w, y - 1)], rim)
+    return art.resize((600, 108), Image.Resampling.LANCZOS)
+
+
+def draw_span(sky, phase, snow):
+    d = ImageDraw.Draw(sky)
+    light = "#ffe0a2" if phase != "day" else "#c7d9e5"
+    # A glimpse of the far shore through the open space under the lower deck.
+    rng = random.Random(347)
+    for x in range(0, 600, 7):
+        h = rng.randrange(2, 12)
+        d.rectangle((x, 200 - h, x + 6, 200), rng.choice(("#18283e", "#223956", "#142137")))
+        y = rng.randrange(201, 224)
+        if rng.random() < 0.67:
+            d.line((x, 198, x + 1, 198), light)
+            d.line((x, y, x + 2, y), "#797064")
+    structure = suspension(phase == "day")
+    sky.paste(structure, (0, 106), structure)
+    d.rectangle((0, ROAD_Y - 2, 599, PATH_Y + 1), STEEL)
+    d.line((0, ROAD_Y - 2, 599, ROAD_Y - 2), "#617d98")
+    d.line((0, ROAD_Y, 599, ROAD_Y), "#e6f4ff" if snow else "#8ba1b2")
+    d.rectangle((0, TRAIN_Y, 599, TRAIN_Y + TRAIN_HEIGHT - 1), "#101923")
+    d.line((0, PATH_Y, 599, PATH_Y), "#647f99")
+    for x in range(0, 600, 12):
+        d.line((x, TRAIN_Y, x + 6, TRAIN_Y + 7, x + 12, TRAIN_Y), "#304963")
+        d.line((x, TRAIN_Y + 8, x + 3, TRAIN_Y + 8), "#698196")
+        d.line((x, ROAD_Y + 1, x + 1, ROAD_Y + 1), light)
+    for x in COLUMNS:
+        d.rectangle((x, 157, x + 1, PATH_Y + 1), STEEL)
+    for x in TOWERS:
+        for y, w in ((214, 8), (217, 4), (222, 6), (226, 2)):
+            d.line((x - w, y, x + w, y), STEEL)
+
+
 @lru_cache(maxsize=2)
 def skyline(kind, phase):
     """Draw the East River once per weather transition. No remote art or video."""
@@ -156,46 +242,7 @@ def skyline(kind, phase):
         veil.putdata([round(210 * max(0, 1 - abs(y - 148) / 45)) for y in range(260)])
         sky.paste(horizon, (0, 0, 600, 260), veil.resize(sky.size))
 
-    # Manhattan Bridge in profile. The lower roadway sits behind the tracks.
-    steel = mix((34, 60, 88), horizon, 0.18)
-    rim = mix(steel, (158, 197, 226), 0.59)
-    for start, end in ((-190, 78), (78, 465), (465, 733)):
-        for x in range(max(0, start), min(end + 1, 600)):
-            t = (x - start) / (end - start)
-            y = round(112 + 38 * 4 * t * (1 - t))
-            d.line((x, y, x, y + 2), black)
-            d.point((x, y), rim)
-            if (x - start) % 9 == 0:
-                d.line((x, y + 3, x, 167), steel)
-                d.line((x, y - 1, x + 1, y - 1), light)
-    d.rectangle((0, 162, 599, 166), steel)
-    d.line((0, 162, 599, 162), rim)
-    d.rectangle((0, 167, 599, 201), black)
-    d.line((0, 167, 599, 167), rim)
-    d.rectangle((0, 177, 599, 189), "#101923")
-    for x in range(0, 600, 12):
-        d.line((x, 169, x + 6, 175, x + 12, 169), steel, 2)
-        d.line((x, 175, x + 6, 175), light)
-        d.line((x, 190, x + 6, 190), rim)
-        d.line((x, 200, x + 4, 200), light)
-    d.line((0, 198, 599, 198), steel)
-    for x in (78, 465):
-        d.rectangle((x - 14, 111, x + 14, 119), black)
-        d.line((x - 14, 111, x + 14, 111), rim)
-        for y in range(119, 163, 11):
-            d.line((x - 11, y, x + 11, y + 11, x - 11, y + 11, x + 11, y), black, 2)
-            d.line((x - 11, y, x + 11, y), steel)
-        for a in (x - 11, x, x + 11):
-            d.rectangle((a - 2, 108, a + 2, 217), black)
-            d.line((a - 2, 110, a - 2, 217), steel)
-            d.line((a - 1, 107, a + 1, 107), "#ff8265")
-        d.rectangle((x - 15, 209, x + 15, 222), black)
-        d.line((x - 15, 209, x + 15, 209), steel)
-        d.line((x - 13, 115, x + 13, 115), light)
-        for y in (225, 228, 232):
-            d.line((x - 11, y, x + 7, y), steel)
-    if mode == "snow":
-        d.line((0, 166, 599, 166), "#d9ebff", 2)
+    draw_span(sky, phase, mode == "snow")
 
     if mode in ("snow", "rain", "storm"):
         for _ in range(175 if kind != "drizzle" else 65):
@@ -216,8 +263,6 @@ def skyline(kind, phase):
 
 # Keep the C source inside the existing four-file update transaction.
 # Render one opaque sprite, then let Tk's C canvas move that same image.
-TRAIN_Y = 177
-TRAIN_WIDTH, TRAIN_HEIGHT = 143, 13
 _BRIDGE_C = r"""
 typedef unsigned char byte;
 
@@ -257,7 +302,7 @@ def train_sprite():
     key = hashlib.sha256(source).hexdigest()[:20]
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "trainui"
     target = cache / f"bridge-{platform.machine()}-{key}.so"
-    size = TRAIN_WIDTH, TRAIN_HEIGHT
+    size = (143, 13)  # Native renderer resolution, reduced once for the distant span.
     try:
         if not target.is_file():
             cache.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -287,10 +332,10 @@ def train_sprite():
         render = ctypes.CDLL(str(target)).train
         render.argtypes = (ctypes.c_void_p, ctypes.c_int)
         render.restype = ctypes.c_int
-        pixels = ctypes.create_string_buffer(TRAIN_WIDTH * TRAIN_HEIGHT * 3)
+        pixels = ctypes.create_string_buffer(size[0] * size[1] * 3)
         if not render(pixels, len(pixels)):
             raise OSError("Train sprite dimensions changed")
-        return Image.frombytes("RGB", size, pixels.raw)
+        train = Image.frombytes("RGB", size, pixels.raw)
     except (OSError, subprocess.SubprocessError, AttributeError) as exc:
         # A minimal OS may lack a compiler. Keep motion and all feed data.
         print("Using portable train sprite:", type(exc).__name__)
@@ -302,7 +347,7 @@ def train_sprite():
             for win in range(x + 3, x + 32, 6):
                 draw.rectangle((win, 3, win + 3, 7), INK)
                 draw.line((win, 4, win + 2, 4), "#ffdc97")
-        return train
+    return train.resize((TRAIN_WIDTH, TRAIN_HEIGHT), Image.Resampling.LANCZOS)
 
 
 def header(now, weather, phase, kind):
@@ -341,15 +386,15 @@ def station(name, subtitle, badge, color, foreground):
 
 # Each tuple describes a loop in panel pixels: sprite, start, height, pixels/sec.
 TRAFFIC = (
-    ("sedan", 221, 152, -24),
-    ("van", 392, 152, -24),
-    ("blue", 12, 152, -24),
-    ("taxi", 132, 157, 30),
-    ("pickup", 340, 157, 30),
-    ("car", 528, 157, 30),
-    ("bike", 124, 181, 10),
-    ("walk", 372, 185, -3),
-    ("walk", 356, 185, -3),
+    ("sedan", 221, ROAD_Y - 8, -20),
+    ("van", 392, ROAD_Y - 8, -20),
+    ("blue", 12, ROAD_Y - 8, -20),
+    ("taxi", 132, ROAD_Y - 6, 24),
+    ("pickup", 340, ROAD_Y - 6, 24),
+    ("car", 528, ROAD_Y - 6, 24),
+    ("bike", 124, PATH_Y - 9, 8),
+    ("walk", 372, PATH_Y - 8, -3),
+    ("walk", 356, PATH_Y - 8, -3),
     ("ferry", 206, 215, 6),
 )
 
@@ -367,7 +412,7 @@ def street_sprite(name, frame=0):
         d.line((frame * 3, 10, 13, 10), "#a1bdd2")
         d.line((8 - frame * 4, 12, 23, 12), "#607791")
         d.line((24 + frame * 4, 14, 37, 14), "#925858")
-        return im
+        return im.resize((37, 12), Image.Resampling.LANCZOS)
     if name in ("walk", "bike"):
         im = Image.new("RGBA", (17, 14))
         d = ImageDraw.Draw(im)
@@ -382,7 +427,7 @@ def street_sprite(name, frame=0):
             d.line((7 - frame * 2, 13, 8, 7, 9 + frame * 2, 13), SOFT)
             d.rectangle((7, 4, 9, 8), "#ff9468")
             d.rectangle((7, 0, 9, 2), "#ffdfb4")
-        return im
+        return im.resize((10, 8), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (24, 10))
     d = ImageDraw.Draw(im)
     color = {
@@ -405,6 +450,7 @@ def street_sprite(name, frame=0):
     for x in (4, 17):
         d.ellipse((x - 1, 6, x + 2, 9), INK)
         d.point((x, 8), SOFT)
+    im = im.resize((15, 6), Image.Resampling.LANCZOS)
     return im.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if name in ("van", "sedan", "blue") else im
 
 
@@ -444,17 +490,14 @@ def approach_x(seconds):
     return 34 + (DOCK - 34) * max(0, min(1, (330 - seconds) / 301))
 
 
-@lru_cache(maxsize=2)
-def platform(late):
+@lru_cache(maxsize=1)
+def platform():
+    """Keep the rail neutral in every service state."""
     im = Image.new("RGBA", (536, 19))
     d = ImageDraw.Draw(im)
-    accent = GOLD if late else MINT
-    d.line((0, 15, 535, 15), "#70869b")
+    d.line((0, 15, 535, 15), "#636363")
     for x in range(1, 536, 8):
-        d.line((x, 16, x + 3, 16), LINE, 2)
-    d.line((411, 16, 533, 16), accent, 3)
-    d.line((528, 3, 528, 14), SOFT, 2)
-    d.rounded_rectangle((524, 0, 532, 7), 2, accent)
+        d.line((x, 16, x + 3, 16), "#373737")
     return im
 
 
@@ -509,7 +552,7 @@ def departure(direction, destination, times, state, static=True):
         if late:
             label(d, 558, 39, f"+{late} min delay", 17, GOLD, True, 165, "r")
         if soon and static:
-            rail = platform(bool(late and not here))
+            rail = platform()
             train = subway(bool(late and not here), here, 0)
             im.paste(rail, (32, 151), rail)
             im.paste(train, (round(approach_x(minutes * 60)), 151), train)

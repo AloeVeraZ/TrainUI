@@ -157,6 +157,23 @@ class Board(unittest.TestCase):
         car.update(None, False, 1004)
         self.assertIsNone(car.pose(1004))
 
+    def test_neutral_track_and_bridge_scale(self):
+        rail = board.platform()
+        self.assertEqual(rail.getbbox(), (0, 15, 536, 17))
+        self.assertTrue(all(r == g == b for _, (r, g, b, a) in rail.getcolors() if a))
+        for delay in (0, 3):
+            row = board.departure("N", "Manhattan", ((2, delay),), "Live")
+            self.assertEqual(row.getpixel((525, 166)), (99, 99, 99))
+        self.assertLessEqual(board.PATH_Y - board.ROAD_Y, 16)
+        for name, _, y, _ in board.TRAFFIC:
+            bottom = y + board.street_sprite(name).height
+            if name == "ferry":
+                self.assertGreater(y, 200)
+            elif name in ("bike", "walk"):
+                self.assertLessEqual(bottom, board.PATH_Y)
+            else:
+                self.assertIn(bottom, (board.ROAD_Y - 2, board.ROAD_Y))
+
     def test_sprite_and_water_seam(self):
 
         with (
@@ -165,7 +182,7 @@ class Board(unittest.TestCase):
         ):
             train = board.train_sprite()
             self.assertEqual(train.size, (board.TRAIN_WIDTH, board.TRAIN_HEIGHT))
-            self.assertGreater(len(train.getcolors()), 3)
+            self.assertGreater(len(train.getcolors(train.width * train.height)), 3)
             with (
                 patch.dict(os.environ, {"XDG_CACHE_HOME": str(Path(cache) / "missing")}),
                 patch("subprocess.run", side_effect=FileNotFoundError) as compiler,
@@ -373,7 +390,9 @@ class Board(unittest.TestCase):
                             window._paint()
                             self.assertEqual(window.sprite_id, original)
                             items = window.canvas.find_withtag("bridge")
-                            self.assertEqual(len(items), 8 + len(board.TRAFFIC))
+                            self.assertEqual(
+                                len(items), 2 + len(board.COLUMNS) + len(board.TRAFFIC)
+                            )
                             self.assertEqual(items[1], original)
                             self.assertEqual(len(window.canvas.find_withtag("approach")), 3)
             finally:
