@@ -277,6 +277,25 @@ class TextLayoutTests(unittest.TestCase):
                         self.assertGreaterEqual(box[1], 0)
                         self.assertLessEqual(box[3], app.ticker_canvas.winfo_height())
 
+    def test_trackside_status_and_approach_colors(self):
+        runtime = self.runtimes["trackside"]
+        with self.dashboard(runtime, "600x1024", 4 / 3) as (app, _):
+            for error in (None, "Timeout", None):
+                value = {runtime.NORTH_STOP_ID: [5, 12], runtime.SOUTH_STOP_ID: [6, 15]}
+                app.events.put(("trains", None if error else value, error))
+                app._drain_events()
+                status_color = runtime.AMBER if error else runtime.MINT
+                self.assertEqual(app.live_canvas.itemcget(app.live_core, "fill"), status_color)
+                self.assertEqual(str(app.live.cget("fg")), status_color)
+                self.assertEqual(str(app.north["next"].cget("fg")),
+                                 runtime.DIM if error else runtime.MINT)
+                self.assertEqual(str(app.south["next"].cget("fg")),
+                                 runtime.DIM if error else runtime.WHITE)
+                self.assertEqual(len(app.live_canvas.find_all()), 1)
+            app._apply_arrivals(app.north, [0, 7])
+            self.assertEqual(str(app.north["next"].cget("fg")), runtime.MINT)
+            self.assertEqual(app.north["next"].cget("text"), "DUE")
+
     def test_due_is_never_shortened_to_fit(self):
         for name, runtime in self.runtimes.items():
             with self.subTest(board=name):

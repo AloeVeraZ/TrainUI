@@ -12,6 +12,9 @@ Trackside layout can be maintained separately from the main display.
   sizing so the full weekday and month remain readable.
 - Departure numbers and their `MIN` labels are enlarged to the largest size
   that fits each portrait card without clipping.
+- The live indicator stays steady. Mint marks the next train when it is five
+  minutes away or closer. Amber indicates an offline feed. The board has no
+  flashing countdowns or animated background.
 - The service-change panel is replaced by a five-day weather forecast.
 - System health is compact and stays at the bottom with only CPU temperature,
   uptime, IP address, and Wi-Fi connection.

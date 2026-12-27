@@ -120,30 +120,25 @@ WIFI_SETUP_URL = "http://10.42.0.1"
 WIFI_SETUP_PROFILE = "TrainUI-Trackside-Setup"
 
 # ---- Palette & Geometry Constants ---------------------------------------
-BG = "#05070d"            # Near black with a blue cast
-CARD = "#111926"          # Card face
-CARD_BLUE = "#0e1b33"
-BORDER = "#1f2b40"        # Hairline around a card
-CARD_RIM = "#46618f"      # Lit top edge, faded towards the corners
-# Opaque low-power card aliases.
+# Use the XL palette with flat surfaces and restrained accents for the bar.
+BG = "#0b111b"
+CARD = "#131d2a"
+BORDER = "#2b3747"
 GLASS_CARD = CARD
 GLASS_BORDER = BORDER
-SEPARATOR = "#1b2534"     # Hairline between rows inside a card
-WHITE = "#f4f7fd"
-MUTED = "#93a8c8"         # Secondary copy
-DIM = "#5c7291"           # Micro labels and the footer
-CYAN = "#28d4f2"          # Primary accent
-LIGHT_BLUE = "#8fd4ff"
-BRIGHT_RED = "#ff6b6b"    # Urgent arrivals, softened for a dark surface
-ORANGE = "#ff6319"
-GREEN = "#3ddc97"
-AMBER = "#ffc857"
-CARD_RADIUS = 18
+SEPARATOR = "#304053"
+WHITE = "#f6f8fc"
+MUTED = "#b6c6d9"
+DIM = "#92a7be"
+MINT = "#61e9c4"
+AMBER = "#ffbf6a"
+RAIN = "#8abbd6"
+CARD_RADIUS = 14
 CARD_RAIL_WIDTH = 5
 WEATHER_ICON_SIZE = 28
 # MIN keeps the size of its countdown but steps back in tone, so the number
 # reads first from across a room.
-UNIT_FADE = 0.5
+UNIT_FADE = 0.32
 
 # Uniform Separation Gap
 GAP = 9
@@ -316,7 +311,7 @@ def render_weather_icon(kind, size, backdrop):
         cloud(50, 40, 68)
         length = 10 if kind == "drizzle" else 18
         for x in (32, 50, 68):
-            stroke(x + 5, 68, x - 3, 68 + length, CYAN, width=6)
+            stroke(x + 5, 68, x - 3, 68 + length, RAIN, width=6)
     elif kind == "snow":
         cloud(50, 40, 68)
         for x in (32, 50, 68):
@@ -371,13 +366,8 @@ def rounded_alpha(width, height, radius):
     return mask
 
 
-def render_card_surface(width, height, radius, fill, border, rim, backdrop, rail=None):
-    """Draw one card: flat face, hairline border, lit top rim, optional rail.
-
-    The face stays flat on purpose. Tk labels are opaque rectangles, so a
-    gradient behind them would show as patches wherever copy sits. All of the
-    depth therefore comes from the edges, which is where no text ever lands.
-    """
+def render_card_surface(width, height, radius, fill, border, backdrop, rail=None):
+    """A flat face and fine border keep the background continuous behind opaque labels."""
     outer = rounded_alpha(width, height, radius)
     inner = Image.new("L", (width, height), 0)
     inner.paste(rounded_alpha(width - 2, height - 2, max(0, radius - 1)), (1, 1))
@@ -387,15 +377,6 @@ def render_card_surface(width, height, radius, fill, border, rim, backdrop, rail
         rail_mask = Image.new("L", (width, height), 0)
         rail_mask.paste(inner.crop((0, 0, CARD_RAIL_WIDTH, height)), (0, 0))
         face.paste(Image.new("RGB", (width, height), rail), (0, 0), rail_mask)
-
-    # A lit top edge is what gives a dark card its depth. Fading it towards the
-    # corners reads as light falling across the surface rather than a drawn line.
-    span = width - radius * 2
-    if rim and span > 1:
-        draw = ImageDraw.Draw(face)
-        for step in range(span):
-            strength = math.sin(math.pi * step / (span - 1)) ** 0.5
-            draw.point((radius + step, 1), fill=interpolate_color(fill, rim, strength))
 
     card = Image.new("RGB", (width, height), backdrop)
     card.paste(face, (0, 0), outer)
@@ -507,7 +488,7 @@ def parse_arrivals(content, route_ids, stop_ids, now=None):
 
 
 class RoundedCard(tk.Canvas):
-    """A card surface whose corners, rim and rail are drawn by Pillow.
+    """A card surface whose corners, border and rail are drawn by Pillow.
 
     Tk can only draw aliased polygons, and jagged corners are the single
     clearest tell of a homemade interface. Pillow renders the chrome into one
@@ -573,7 +554,7 @@ class RoundedCard(tk.Canvas):
 
         image = render_card_surface(
             width, height, self.radius, self.bg_color, self.border_color,
-            CARD_RIM, self.cget("bg"), self.rail_color,
+            self.cget("bg"), self.rail_color,
         )
         # The PhotoImage has to stay referenced or Tk renders an empty canvas.
         self._surface = panel_photo(image)
@@ -593,7 +574,6 @@ class RoundedCard(tk.Canvas):
             1, 1, width - 1, height - 1, r, fill=self.bg_color,
             outline=self.border_color, width=1, tags="card_bg",
         )
-        self.create_line(r, 2, width - r, 2, fill=CARD_RIM, tags="card_bg")
         self.tag_lower("card_bg")
 
     def _create_rounded_rect(self, x1, y1, x2, y2, r, **kwargs):
@@ -659,11 +639,6 @@ class Dashboard(tk.Tk):
         self.heartbeat_path = os.environ.get("TRAINUI_HEARTBEAT_FILE")
         self._last_heartbeat = 0.0
 
-        # Departure minute tracking for tier flashing
-        self.north_minutes = []
-        self.south_minutes = []
-        self.anim_step = 0
-
         self.network_identity = ("N/A", "Checking...")
         self.network_identity_checked_at = 0.0
 
@@ -684,14 +659,13 @@ class Dashboard(tk.Tk):
             for session in self.http_sessions.values():
                 session.headers.update({"User-Agent": "TrainUI-XL-Trackside/1.0"})
 
-            # Start animation loops and background fetches only in production.
+            # Keep the clock and background fetches independent.
             self._tick_clock()
-            self._animate_led_breathing()
             self._drain_events()
             self.refresh_trains()
             # Spread CPU, TLS, and protobuf work across separate moments. On the
             # single-core Pi Zero W, starting every job together causes a short
-            # but visible animation stall.
+            # but visible delay.
             self.after(1_000, self.refresh_system_stats)
             self.after(2_500, self.refresh_weather)
 
@@ -933,18 +907,8 @@ class Dashboard(tk.Tk):
         self.live_canvas = tk.Canvas(live_frame, width=32, height=24, bg=GLASS_CARD, highlightthickness=0)
         self.live_canvas.pack(side="left")
 
-        self.pulse_ring_outer = self.live_canvas.create_oval(0, 0, 0, 0, fill="", outline="", width=2)
-        self.pulse_ring_inner = self.live_canvas.create_oval(0, 0, 0, 0, fill="", outline="", width=2)
-        core = self.badge_disc(8, CYAN)
-        if core is None:
-            self.live_core = self.live_canvas.create_oval(12, 8, 20, 16, fill=CYAN, outline="")
-        else:
-            self.live_core = self.live_canvas.create_image(12, 8, anchor="nw", image=core)
-
-        # A pulsing dot beside "LIVE" already says this feed is live. The longer
-        # wording drove this column wide enough to squeeze the station name into
-        # three broken lines.
-        self.live = self.label(live_frame, spaced("SYNC"), 11, CYAN, "bold")
+        self.live_core = self.live_canvas.create_oval(12, 8, 20, 16, fill=DIM, outline="")
+        self.live = self.label(live_frame, spaced("SYNC"), 11, DIM, "bold")
         self.live.pack(side="left")
 
         clock_width = max(220, self.layout_width * 3 // 5 - 72)
@@ -1032,7 +996,7 @@ class Dashboard(tk.Tk):
             day_label.grid(row=0, column=1, sticky="nw")
             condition_label = self.wrapping_label(row_frame, "Loading...", 14, MUTED, "bold")
             condition_label.grid(row=0, column=2, sticky="new", padx=(10, 6))
-            temperature_label = self.label(row_frame, "-- / --°F", 20, CYAN, "bold", anchor="e")
+            temperature_label = self.label(row_frame, "-- / --°F", 20, WHITE, "bold", anchor="e")
             temperature_label.grid(row=0, column=3, sticky="ne")
             self.forecast_rows.append(
                 (day_label, condition_label, temperature_label, icon_canvas)
@@ -1145,7 +1109,7 @@ class Dashboard(tk.Tk):
 
         rows = []
         for index, (size, color) in enumerate((
-            (primary_size, CYAN), (secondary_size, MUTED), (secondary_size, MUTED),
+            (primary_size, WHITE), (secondary_size, MUTED), (secondary_size, MUTED),
         )):
             if index == 1:
                 tk.Frame(timetable, bg=SEPARATOR, height=1).pack(fill="x", pady=(4, 5))
@@ -1184,7 +1148,6 @@ class Dashboard(tk.Tk):
             "second_unit": rows[1][2],
             "third": rows[2][1],
             "third_unit": rows[2][2],
-            "_tier_color": None,
             "_times": None,
         }
 
@@ -1216,71 +1179,10 @@ class Dashboard(tk.Tk):
         else:
             unit.grid(row=0, column=1, sticky="w", padx=(ARRIVAL_UNIT_GAP, 0))
 
-    # ---- Animations & Synchronized Transitions ----------------------------
-
-    def _apply_tier_flashing(self, card_dict, minutes_list, flash_red, flash_blue):
-        """Applies synchronized fast flashing colors to arrival text and MIN label."""
-        if not minutes_list:
-            color = CYAN
-        else:
-            mins = minutes_list[0]
-            if mins <= 3:
-                color = flash_red
-            elif mins <= 5:
-                color = flash_blue
-            else:
-                color = CYAN
-
-        # Tk label reconfiguration is expensive on the original Pi Zero W.
-        # Most arrivals are steady, so do not redraw them 30 times per second.
-        if card_dict["_tier_color"] == color:
-            return
-        card_dict["_tier_color"] = color
-        card_dict["next"].config(fg=color)
-        card_dict["next_unit"].config(fg=interpolate_color(color, CARD, UNIT_FADE))
-
-    def _animate_led_breathing(self):
-        """Pulse animation for dot rings and sharp, snappy synchronized countdown flashing."""
-        CYCLE_FRAMES = 18
-        self.anim_step = (self.anim_step + 1) % CYCLE_FRAMES
-
-        raw_sine = (math.sin(math.radians(self.anim_step * 50)) + 1) / 2.0
-        snappy_factor = raw_sine ** 4
-
-        flash_red = interpolate_color(MUTED, BRIGHT_RED, snappy_factor)
-        flash_blue = interpolate_color(MUTED, CYAN, snappy_factor)
-
-        progress_outer = self.anim_step / float(CYCLE_FRAMES)
-        progress_inner = (self.anim_step + (CYCLE_FRAMES // 2)) % CYCLE_FRAMES / float(CYCLE_FRAMES)
-
-        center_x, center_y = 16, 12
-        min_r, max_r = 4, 14
-
-        # Outer Wave
-        r_outer = min_r + (max_r - min_r) * progress_outer
-        color_outer = interpolate_color(LIGHT_BLUE, CARD, progress_outer)
-        self.live_canvas.coords(
-            self.pulse_ring_outer,
-            center_x - r_outer, center_y - r_outer,
-            center_x + r_outer, center_y + r_outer
-        )
-        self.live_canvas.itemconfig(self.pulse_ring_outer, outline=color_outer)
-
-        # Inner Wave
-        r_inner = min_r + (max_r - min_r) * progress_inner
-        color_inner = interpolate_color(CYAN, CARD, progress_inner)
-        self.live_canvas.coords(
-            self.pulse_ring_inner,
-            center_x - r_inner, center_y - r_inner,
-            center_x + r_inner, center_y + r_inner
-        )
-        self.live_canvas.itemconfig(self.pulse_ring_inner, outline=color_inner)
-
-        # Apply synchronized colors to both North & South cards simultaneously
-        self._apply_tier_flashing(self.north, self.north_minutes, flash_red, flash_blue)
-        self._apply_tier_flashing(self.south, self.south_minutes, flash_red, flash_blue)
-
-        self.after(180, self._animate_led_breathing)
+    def _set_feed_status(self, text, color):
+        """Keep the status dot and label in sync without a repeating animation."""
+        self.live.config(text=spaced(text), fg=color)
+        self.live_canvas.itemconfig(self.live_core, fill=color)
 
     def _tick_clock(self):
         now = datetime.now()
@@ -1400,15 +1302,15 @@ class Dashboard(tk.Tk):
         self.after(WEATHER_REFRESH_MS, self.refresh_weather)
 
     def _apply_arrivals(self, card, times, is_north=True):
-        if is_north:
-            self.north_minutes = times
-        else:
-            self.south_minutes = times
-
         times_key = tuple(times)
         if card["_times"] == times_key:
             return
         card["_times"] = times_key
+        # Keep the next departure prominent from across the room. Only
+        # approaching trains get the XL mint accent. Empty rows stay neutral.
+        color = DIM if not times else MINT if times[0] <= 5 else WHITE
+        card["next"].config(fg=color)
+        card["next_unit"].config(fg=interpolate_color(color, CARD, UNIT_FADE))
 
         for index, widgets in enumerate(card["rows"]):
             if index < len(times):
@@ -1431,13 +1333,13 @@ class Dashboard(tk.Tk):
                 self.last_updated = None
                 self.footer.config(text="LAST UPDATE FAILED - RETRYING AUTOMATICALLY")
                 if kind == "trains":
-                    self.live.config(text=spaced("OFFLINE"), fg=AMBER)
+                    self._set_feed_status("OFFLINE", AMBER)
                     self.arrival_error = error
                     self._apply_arrivals(self.north, [], is_north=True)
                     self._apply_arrivals(self.south, [], is_north=False)
                 continue
             if kind == "trains":
-                self.live.config(text=spaced("LIVE"), fg=CYAN)
+                self._set_feed_status("LIVE", MINT)
                 self.arrival_error = None
                 self._apply_arrivals(self.north, value[NORTH_STOP_ID], is_north=True)
                 self._apply_arrivals(self.south, value[SOUTH_STOP_ID], is_north=False)
