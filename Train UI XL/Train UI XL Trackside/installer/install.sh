@@ -537,7 +537,7 @@ cat > "$AUTOSTART_DIR/trainui-trackside.desktop" <<EOF
 Type=Application
 Version=1.0
 Name=TrainUI
-Comment=NYC D train departure display
+Comment=New Dorp Staten Island Railway departures
 Exec="$RUNNER"
 Path=$APP_DIR
 Terminal=false

@@ -136,10 +136,10 @@ class TextLayoutTests(unittest.TestCase):
             root.tk.call("tk", "scaling", scaling)
 
         copy = {
-            "STATION_NAME": "Jackson Hts-Roosevelt Av" if long_copy else "Bay 50 St",
-            "STATION_SUBTITLE": "Queens · E / F / M / R trains" if long_copy else "Brooklyn · D train",
-            "NORTH_DIRECTION_LABEL": "Forest Hills-71 Av" if long_copy else "Manhattan",
-            "SOUTH_DIRECTION_LABEL": "Coney Island-Stillwell Av" if long_copy else "Coney Island",
+            "STATION_NAME": "Jackson Hts-Roosevelt Av" if long_copy else runtime.STATION_NAME,
+            "STATION_SUBTITLE": "Queens · E / F / M / R trains" if long_copy else runtime.STATION_SUBTITLE,
+            "NORTH_DIRECTION_LABEL": "Forest Hills-71 Av" if long_copy else runtime.NORTH_DIRECTION_LABEL,
+            "SOUTH_DIRECTION_LABEL": "Coney Island-Stillwell Av" if long_copy else runtime.SOUTH_DIRECTION_LABEL,
         }
         with mock.patch.object(tk.Tk, "__init__", scaled_init), \
                 mock.patch.multiple(runtime, **copy):
