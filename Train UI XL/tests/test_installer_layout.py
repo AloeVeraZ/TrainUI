@@ -240,6 +240,14 @@ class InstallerLayoutTests(unittest.TestCase):
         self.assertIn("Only the parts that need to be 3D printed", self.repository_readme)
         self.assertIn("3D-printed parts only", self.readme)
 
+    def test_public_xl_images_have_no_camera_metadata(self):
+        from PIL import Image
+
+        for path in [XL_PHOTO_PATH, *XL_PHOTO_PATH.parent.glob("train-ui-*.webp")]:
+            with self.subTest(path=path.name), Image.open(path) as image:
+                self.assertFalse(image.getexif(), "Strip EXIF before publishing")
+                self.assertFalse(image.info.get("xmp"), "Strip XMP before publishing")
+
     def test_real_xl_photo_replaces_generated_placeholder(self):
         self.assertTrue(XL_PHOTO_PATH.is_file())
         self.assertFalse(
