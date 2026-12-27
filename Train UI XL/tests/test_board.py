@@ -118,11 +118,44 @@ class Board(unittest.TestCase):
             self.assertIn({-1: "HERE", 0: "DUE"}.get(minute, str(minute)), text)
             if minute <= 5:
                 self.assertEqual(
-                    image.getpixel((52 + (5 - max(0, minute)) * 100, 161)),
+                    image.getpixel((round(board.approach_x(minute * 60)) + 6, 161)),
                     (97, 233, 196),
                 )
             else:
                 self.assertEqual(image.getpixel((52, 161)), (11, 17, 27))
+
+    def test_arrival_delay_and_departure(self):
+        car = app.Approach()
+        car.update((5, 0, 1300, "a"), True, 1000)
+        start = car.pose(1000)
+        self.assertGreater(car.pose(1001)[0], start[0])
+        car.update((5, 3, 1300, "a"), True, 1001)
+        held = car.pose(1001)
+        self.assertTrue(held[1])
+        self.assertEqual(held, car.pose(1030))
+        car.update((1, 0, 1090, "a"), True, 1030)
+        self.assertGreater(car.pose(1031)[0], held[0])
+        car.update((0, 0, 1090, "a"), True, 1070)
+        self.assertFalse(car.pose(1070)[2])
+        car.update((-1, 0, 1071, "a"), True, 1071)
+        for tick in range(20):
+            car.pose(1071 + tick * 0.2)
+        self.assertEqual(car.pose(1075)[:3], (board.DOCK, False, True))
+        car.update((7, 0, 1496, "b"), True, 1076)
+        self.assertEqual(car.pose(1076)[:3], (board.DOCK, False, False))
+        self.assertGreater(car.pose(1077)[0], board.DOCK)
+        self.assertIsNone(car.pose(1078))
+
+    def test_eta_revision_or_timeout_does_not_launch_train(self):
+        car = app.Approach()
+        car.update((0, 0, 1010, "a"), True, 1000)
+        car.update((2, 0, 1120, "a"), True, 1001)
+        self.assertIsNone(car.leaving)
+        car.update((-1, 0, 1002, "a"), True, 1002)
+        car.update((5, 0, 1320, "b"), False, 1003)
+        self.assertIsNone(car.leaving)
+        car.update(None, False, 1004)
+        self.assertIsNone(car.pose(1004))
 
     def test_sprite_and_water_seam(self):
 
@@ -149,13 +182,19 @@ class Board(unittest.TestCase):
         win = Mock(
             asleep=False,
             position=598,
+            frame=482,
+            sky_frames=[1, 2, 3, 4],
+            traffic=[],
+            sky_key=("night", "clear"),
+            approaches={},
             train_scale=1,
             train_left=0,
             train_y=board.TRAIN_Y,
             sprite_id=77,
         )
         app.Dashboard._move_train(win)
-        win.canvas.move.assert_called_once_with(77, 1, 0)
+        win.canvas.coords.assert_called_once_with(77, 599, board.TRAIN_Y)
+        win.canvas.coords.reset_mock()
         app.Dashboard._move_train(win)
         win.canvas.coords.assert_called_once_with(77, -board.TRAIN_WIDTH, board.TRAIN_Y)
         win.asleep = True
@@ -333,8 +372,10 @@ class Board(unittest.TestCase):
                             )
                             window._paint()
                             self.assertEqual(window.sprite_id, original)
-                            self.assertEqual(len(window.canvas.find_withtag("bridge")), 7)
-                            self.assertEqual(window.canvas.find_all()[-7], original)
+                            items = window.canvas.find_withtag("bridge")
+                            self.assertEqual(len(items), 8 + len(board.TRAFFIC))
+                            self.assertEqual(items[1], original)
+                            self.assertEqual(len(window.canvas.find_withtag("approach")), 3)
             finally:
                 for callback in window.tk.call("after", "info"):
                     window.after_cancel(callback)

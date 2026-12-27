@@ -23,6 +23,12 @@ def panel_photo(image, master=None):
     # Older Pillow builds can segfault when their Tk 8 bridge is loaded by Tk 9.
     # Use Tk's native binary PPM reader there. Pi OS Tk 8 keeps the fast path.
     if tk.TkVersion >= 9:
+        if image.mode == "RGBA":
+            from io import BytesIO
+
+            with BytesIO() as data:
+                image.save(data, format="PNG")
+                return tk.PhotoImage(master=master, data=data.getvalue(), format="PNG")
         header = f"P6\n{image.width} {image.height}\n255\n".encode()
         pixels = image.convert("RGB").tobytes()
         return tk.PhotoImage(master=master, data=header + pixels, format="PPM")
@@ -327,25 +333,76 @@ def predictions(content, route_ids, stop_ids, now):
             delay = max(0, seconds // 60)
             observed = stopped.pop((trip.trip_id, stop.stop_id), None)
             if observed is not None:
-                result[stop.stop_id].append((observed, delay, True))
+                result[stop.stop_id].append((observed, delay, True, trip.trip_id))
             elif event.time >= now - 20:
-                result[stop.stop_id].append((event.time, delay))
+                result[stop.stop_id].append((event.time, delay, False, trip.trip_id))
     # A train may disappear from the upcoming stops while it is at the platform.
-    for (_, stop_id), observed in stopped.items():
-        result[stop_id].append((observed, 0, True))
+    for (trip_id, stop_id), observed in stopped.items():
+        result[stop_id].append((observed, 0, True, trip_id))
     return feed.header.timestamp, {k: sorted(v) for k, v in result.items()}
 
 
-def countdowns(times, now):
+def arrivals(times, now):
+    """Keep the lead trip identity even when its arrival estimate changes."""
     here, upcoming = [], []
     for prediction in times:
         stamp, delay = prediction[:2]
-        if len(prediction) == 3 and prediction[2]:
+        trip = prediction[3] if len(prediction) > 3 else None
+        if len(prediction) >= 3 and prediction[2]:
             if -5 <= now - stamp < 45:
-                here.append((-1, delay))
+                here.append((-1, delay, stamp, trip))
         elif stamp >= now - 20:
-            upcoming.append((max(0, (stamp - int(now) + 30) // 60), delay))
-    return tuple((here + upcoming)[:3])
+            upcoming.append((max(0, (stamp - int(now) + 30) // 60), delay, stamp, trip))
+    return (here + upcoming)[:3]
+
+
+def countdowns(times, now):
+    return tuple(row[:2] for row in arrivals(times, now))
+
+
+class Approach:
+    """Position is interpolated between feed observations. Only fresh realtime data can start a departure."""
+
+    def __init__(self):
+        self.lead = None
+        self.x = 34
+        self.leaving = None
+        self.last = None
+        self.live = False
+
+    def update(self, lead, live, now):
+        old = self.lead
+        self.lead = lead
+        changed = old and lead and old[3] != lead[3]
+        if not live or not lead:
+            self.leaving = None
+        elif self.live and changed and old[0] <= 0 and old[3] and lead[3]:
+            self.leaving = (now, self.x)
+        if lead and (not old or changed or old[0] > 5):
+            self.x = board.approach_x(0 if lead[0] < 0 else lead[2] - now)
+        self.live = live
+
+    def pose(self, now):
+        dt = 0 if self.last is None else max(0, min(0.4, now - self.last))
+        self.last = now
+        if self.leaving:
+            start, origin = self.leaving
+            progress = max(0, (now - start) / 1.8)
+            if progress < 1:
+                return round(origin + (601 - origin) * progress**2), False, False, int(now * 6) % 2
+            self.leaving = None
+        if not self.lead or self.lead[0] > 5:
+            return None
+        minutes, delay, stamp, _ = self.lead
+        here = minutes < 0
+        goal = board.approach_x(0 if here else stamp - now)
+        # Never reverse across the display on an ETA correction. A delayed
+        # train holds its position until the delay clears or it is seen here.
+        rolling = self.live and (not delay or here) and goal > self.x
+        if rolling:
+            self.x = min(goal, self.x + dt * max(6, (goal - self.x) * 4))
+        doors = here and self.x >= board.DOCK - 1
+        return round(self.x), bool(delay and not here), doors, int(now * 4) % 2 if rolling else 0
 
 
 def parse_arrivals(content, route_ids, stop_ids, now=None):
@@ -406,6 +463,7 @@ def system_info():
 class Data:
     def __init__(self):
         self.latest = {}
+        self.leaders = {}
         self.errors = set()
         self.alert_start = 0
 
@@ -450,7 +508,9 @@ class Data:
             (384, "N", NORTH_STOP_ID, NORTH_DIRECTION_LABEL),
             (567, "S", SOUTH_STOP_ID, SOUTH_DIRECTION_LABEL),
         ):
-            times = countdowns(trains[stop], now) if trains else ()
+            entries = arrivals(trains[stop], now) if trains else []
+            self.leaders[y] = entries[0] if entries else None
+            times = tuple(row[:2] for row in entries)
             yield y, board.departure, (direction, name, times, state)
         messages = self.get("status", now, 900)
         count = len(board.pages(messages)) if messages else 1
@@ -496,6 +556,8 @@ class Dashboard(tk.Tk):
         self.images = {}
         self.sprite = self.sprite_id = self.train = None
         self.asleep = False
+        self.frame = 0
+        self.approaches = {384: Approach(), 567: Approach()}
         self.position = 116
         self.size = (600, 1024)
         self.events = queue.Queue()
@@ -521,11 +583,14 @@ class Dashboard(tk.Tk):
         scale = min(width / 600, height / 1024)
         if scale < 0.1:
             return
-        for y, render, args in self.data.sections(time.time()):
+        now = time.time()
+        for y, render, args in self.data.sections(now):
+            if y in self.approaches:
+                self.approaches[y].update(self.data.leaders[y], args[-1] == "Live", now)
             key = (self.size, args)
             if y in self.images and self.images[y][0] == key:
                 continue
-            image = render(*args)
+            image = render(*args, static=False) if y in self.approaches else render(*args)
             if scale != 1:
                 image = image.resize(
                     (
@@ -542,9 +607,12 @@ class Dashboard(tk.Tk):
                 anchor="nw",
                 image=photo,
             )
+            self.canvas.tag_lower(item)
             self.images[y] = key, photo, item
             if y == 0:
                 self._place_train()
+        if self.sprite_id is not None and not self.asleep:
+            self._approaches(now)
 
     def _start_bridge(self):
         def prepare():
@@ -552,60 +620,149 @@ class Dashboard(tk.Tk):
 
         threading.Thread(target=prepare, daemon=True).start()
 
+    def _photo(self, key, render, *args):
+        if key not in self.photos:
+            im = render(*args)
+            if self.train_scale != 1:
+                im = im.resize(tuple(max(1, round(n * self.train_scale)) for n in im.size))
+            self.photos[key] = panel_photo(im, self)
+        return self.photos[key]
+
+    def _add(self, x, y, photo, tag):
+        return self.canvas.create_image(
+            self.train_left + round(x * self.train_scale),
+            self.train_top + round(y * self.train_scale),
+            anchor="nw",
+            image=photo,
+            tags=tag,
+        )
+
     def _place_train(self):
         width, height = self.size
         scale = min(width / 600, height / 1024)
         if self.train is None or scale < 0.1:
             return
+        phase, kind = self.images[0][0][1][-2:]
         if self.sprite_id is not None and self.sprite_size == self.size:
-            self.canvas.tag_raise("bridge")
+            if self.sky_key != (phase, kind):
+                self._sky_frames(phase, kind)
             return
         self.sprite_size = self.size
         self.canvas.delete("bridge")
-        sprite = self.train
-        if scale != 1:
-            sprite = sprite.resize(tuple(round(n * scale) for n in sprite.size))
-        self.sprite = panel_photo(sprite, self)
-        left = (width - round(600 * scale)) // 2
-        y = (height - round(1024 * scale)) // 2 + round(board.TRAIN_Y * scale)
-        self.train_left, self.train_y, self.train_scale = left, y, scale
-        self.sprite_id = self.canvas.create_image(
-            left + round(self.position * scale),
-            y,
-            anchor="nw",
-            image=self.sprite,
-            tags="bridge",
+        self.canvas.delete("approach")
+        self.photos = {}
+        self.strips = {}
+        self.train_scale = scale
+        self.train_left = (width - round(600 * scale)) // 2
+        self.train_top = (height - round(1024 * scale)) // 2
+        self.train_y = self.train_top + round(board.TRAIN_Y * scale)
+        self.sky_item = self._add(0, 104, "", "bridge")
+        self._sky_frames(phase, kind)
+        self.sprite_id = self._add(
+            self.position, board.TRAIN_Y, self._photo("train", lambda: self.train), "bridge"
         )
-        # The carriage lights pass behind the bridge towers. These six narrow
-        # masks stay fixed for the whole crossing.
+        self.traffic = []
+        for name, x, y, speed in board.TRAFFIC:
+            frames = [
+                self._photo((name, f), board.street_sprite, name, f)
+                for f in range(2 if name in ("bike", "walk", "ferry") else 1)
+            ]
+            item = self._add(x, y, frames[0], "bridge")
+            self.traffic.append((item, x, y, speed, frames))
+        # Mask the two decks so cars and carriages pass behind the steelwork.
         for tower in (78, 465):
             for x in (tower - 11, tower, tower + 11):
                 self.canvas.create_rectangle(
-                    left + round((x - 2) * scale),
-                    y,
-                    left + round((x + 3) * scale),
-                    y + sprite.height,
+                    self.train_left + round((x - 2) * scale),
+                    self.train_top + round(151 * scale),
+                    self.train_left + round((x + 3) * scale),
+                    self.train_top + round(199 * scale),
                     fill=board.INK,
                     outline="",
                     tags="bridge",
                 )
+        if not self.asleep:
+            self._approaches(time.time())
+
+    def _sky_frames(self, phase, kind):
+        self.sky_key = (phase, kind)
+        self.sky_frames = []
+        for frame in range(4):
+            im = board.atmosphere(kind, phase, frame)
+            if self.train_scale != 1:
+                im = im.resize(tuple(round(n * self.train_scale) for n in im.size))
+            self.sky_frames.append(panel_photo(im, self))
+        self.canvas.itemconfigure(self.sky_item, image=self.sky_frames[0])
+
+    def _approaches(self, now):
+        for y, motion in self.approaches.items():
+            pose = motion.pose(now)
+            old = self.strips.get(y)
+            if pose is None:
+                if old:
+                    for item in old[:3]:
+                        self.canvas.delete(item)
+                    del self.strips[y]
+                continue
+            x, late, doors, frame = pose
+            flash = doors and motion.live and int(now * 1.4) % 2
+            if old and old[3:] == (pose, flash):
+                continue
+            if not old or late != old[3][1]:
+                if old:
+                    for item in old[:3]:
+                        self.canvas.delete(item)
+                rail = self._add(
+                    32,
+                    y + 151,
+                    self._photo(("rail", late), board.platform, late),
+                    "approach",
+                )
+                car = self._add(x, y + 151, "", "approach")
+                word = self._add(375, y + 57, self._photo("flash", board.here_flash), "approach")
+            else:
+                rail, car, word = old[:3]
+            if not old or old[3][1:] != pose[1:]:
+                photo = self._photo(pose[1:], board.subway, late, doors, frame)
+                self.canvas.itemconfigure(car, image=photo)
+            self.canvas.coords(
+                car,
+                self.train_left + round(x * self.train_scale),
+                self.train_top + round((y + 151) * self.train_scale),
+            )
+            if not old or old[4] != flash or old[3][1] != late:
+                self.canvas.itemconfigure(word, state="normal" if flash else "hidden")
+            self.strips[y] = rail, car, word, pose, flash
 
     def _move_train(self):
-        # One pixel per tick at native resolution. No frame queue on a busy Pi.
         if self.asleep or not self.winfo_ismapped() or self.sprite_id is None:
             self.after(1000, self._move_train)
             return
-        self.position += 1
-        if self.position >= 600:
-            self.position = -board.TRAIN_WIDTH
-        if self.position == -board.TRAIN_WIDTH or self.train_scale != 1:
+        self.frame += 1
+        n = self.frame
+        self.position = (116 + n + board.TRAIN_WIDTH) % (
+            600 + board.TRAIN_WIDTH
+        ) - board.TRAIN_WIDTH
+        self.canvas.coords(
+            self.sprite_id, self.train_left + round(self.position * self.train_scale), self.train_y
+        )
+        for item, start, y, speed, frames in self.traffic:
+            # Opposing lanes repeat at fixed spacing. Walkers only need 3 steps/s.
+            if abs(speed) < 16 and n % 2:
+                continue
+            x = (start + round(n * speed / 16) + 48) % 648 - 48
             self.canvas.coords(
-                self.sprite_id,
-                self.train_left + round(self.position * self.train_scale),
-                self.train_y,
+                item,
+                self.train_left + round(x * self.train_scale),
+                self.train_top + round(y * self.train_scale),
             )
-        else:
-            self.canvas.move(self.sprite_id, 1, 0)
+            if len(frames) > 1 and n % 6 == 0:
+                self.canvas.itemconfigure(item, image=frames[n // 6 % 2])
+        period = 4 if self.sky_key[1] in ("rain", "drizzle", "snow", "storm") else 22
+        if n % period == 0:
+            self.canvas.itemconfigure(self.sky_item, image=self.sky_frames[n // period % 4])
+        if n % 3 == 0 or any(m.leaving for m in self.approaches.values()):
+            self._approaches(time.time())
         self.after(62, self._move_train)
 
     def _tick_clock(self):

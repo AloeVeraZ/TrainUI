@@ -76,6 +76,9 @@ def skyline(kind, phase):
     black = ImageColor.getrgb(INK)
     if phase == "night" and mode != phase:
         horizon, far, near = (mix(c, black, 0.42) for c in (horizon, far, near))
+        top = mix(top, (5, 13, 39), 0.48)
+        horizon = mix(horizon, (71, 112, 182), 0.38)
+        light = (255, 211, 142)
     sky = Image.new("RGB", (600, 260))
     d = ImageDraw.Draw(sky)
     rng = random.Random(72)
@@ -85,15 +88,15 @@ def skyline(kind, phase):
     if mode in ("day", "dusk", "night"):
         if phase == "night":
             for _ in range(54):
-                d.point((rng.randrange(600), rng.randrange(82, 166)), "#c4d5fb")
-        x, y = 366, 163 if phase == "dusk" else 127
-        r = 28 if phase == "dusk" else 17
+                d.point((rng.randrange(600), rng.randrange(106, 166)), "#c4d5fb")
+        x, y = 352, 128 if phase == "dusk" else 114
+        r = 20 if phase == "dusk" else 14
         d.ellipse((x - r, y - r, x + r, y + r), "#fff3cf")
         if phase == "night":
             d.ellipse((x - 8, y - r - 4, x + r + 6, y + 8), mix(top, horizon, 0.43))
     if mode == "storm":
         d.polygon(
-            [(375, 96), (339, 134), (358, 130), (331, 183), (379, 119), (361, 123)],
+            [(358, 92), (339, 134), (358, 130), (331, 183), (371, 119), (361, 123)],
             "#fcf4ff",
         )
         d.line([(356, 116), (335, 119), (318, 136)], "#dfd8fd", 2)
@@ -108,60 +111,92 @@ def skyline(kind, phase):
             rng.randrange(1, 4),
         )
 
-    # Stepped towers, rooftop plant, window lights and their broken reflections.
+    # The stepped skyline and lit river are cached for each weather transition.
     for layer, color in enumerate((far, near)):
         x = -5
         while x < 600:
             w = rng.randrange(10, 30)
-            y = rng.randrange(135 + layer * 18, 190)
-            d.rectangle((x, y, x + w, 199), color)
-            if rng.random() < 0.45:
-                d.rectangle((x + 3, y - 5, x + w - 4, y), color)
-                d.line((x + 5, y - 10, x + 5, y), color)
-            if layer:
-                for a in range(x + 3, x + w - 2, 5):
-                    for b in range(y + 3, 195, 6):
-                        if rng.random() < 0.29:
-                            d.rectangle(
-                                (a, b, a + 1, b + 2),
-                                mix(color, light, rng.uniform(0.22, 0.9)),
-                            )
-                for _ in range(11):
-                    b = rng.randint(201, 242)
-                    a = x + rng.randint(0, w)
-                    d.line(
-                        (a, b, a + rng.randint(1, 10), b),
-                        mix(sky.getpixel((a % 600, b)), light, rng.uniform(0.07, 0.48)),
-                    )
+            y = rng.randrange(115 + layer * 10, 160)
+            facade = mix(color, horizon, rng.random() * 0.19)
+            d.rectangle((x, y, x + w, 199), facade)
+            if rng.random() < 0.5:
+                d.rectangle((x + 3, y - 5, x + w - 4, y), facade)
+                d.line((x + 5, y - 10, x + 5, y), facade)
+            d.line((x + w, y, x + w, 165), mix(facade, horizon, 0.42))
+            for a in range(x + 3, x + w - 2, 5):
+                for b in range(y + 3, 168, 5):
+                    if rng.random() < (0.43 if phase == "night" else 0.18):
+                        d.rectangle(
+                            (a, b, a + 1, b + 1), mix(facade, light, rng.uniform(0.22, 0.85))
+                        )
             x += w + rng.randrange(3)
-    for x, y, w in ((192, 157, 15), (295, 109, 11), (253, 157, 17), (543, 157, 13)):
-        for dy, radius in ((0, w), (18, w - 3), (26, w - 6)):
-            d.rectangle((x - radius, y - dy, x + radius, 199), near)
-        d.line((x, y - 42, x, y), near, 2)
-        d.line((x, y - 44, x, y - 27), light)
-        for a in range(x - w + 3, x + w, 5):
-            d.line((a, y + 4, a, 190), mix(near, light, 0.45))
-    # Suspension bridge in the foreground, with a lit deck and a row of piers.
-    for start, end, low in ((-190, 78, 184), (78, 465, 181), (465, 733, 184)):
-        for x in range(start, end + 1):
+
+    for x, y, w in ((181, 131, 15), (297, 98, 12), (250, 134, 17), (541, 137, 13)):
+        for dy, radius in ((0, w), (11, w - 3), (18, w - 6)):
+            d.rectangle((x - radius, y - dy, x + radius, 165), near)
+            d.line((x - radius, y - dy, x + radius, y - dy), mix(horizon, light, 0.48))
+        mast = max(y - 36, 108) if x != 297 else y - 36
+        d.line((x, mast + 2, x, y - 18), near, 2)
+        d.line((x, mast, x, y - 16), light)
+        for a in range(x - w + 3, x + w, 4):
+            for b in range(y + 3, 160, 4):
+                d.line((a, b, a, b + 1), mix(near, light, rng.uniform(0.18, 0.95)))
+    for x in range(0, 600, 13):
+        glint = rng.choice((light, horizon, (167, 204, 247), (243, 143, 110)))
+        for _ in range(14):
+            y = rng.randint(202, 247)
+            a = x + rng.randint(-5, 5)
+            d.line(
+                (a, y, a + rng.randint(1, 10), y),
+                mix(sky.getpixel((a % 600, y)), glint, rng.uniform(0.05, 0.60) * (249 - y) / 49),
+            )
+    if mode == "fog":
+        # Low cloud hides distant buildings before the foreground span.
+        veil = Image.new("L", (1, 260))
+        veil.putdata([round(210 * max(0, 1 - abs(y - 148) / 45)) for y in range(260)])
+        sky.paste(horizon, (0, 0, 600, 260), veil.resize(sky.size))
+
+    # Manhattan Bridge in profile. The lower roadway sits behind the tracks.
+    steel = mix((34, 60, 88), horizon, 0.18)
+    rim = mix(steel, (158, 197, 226), 0.59)
+    for start, end in ((-190, 78), (78, 465), (465, 733)):
+        for x in range(max(0, start), min(end + 1, 600)):
             t = (x - start) / (end - start)
-            y = int(119 + (low - 119) * 4 * t * (1 - t))
+            y = round(112 + 38 * 4 * t * (1 - t))
             d.line((x, y, x, y + 2), black)
+            d.point((x, y), rim)
             if (x - start) % 9 == 0:
-                d.line((x, y, x, 193), black)
-            if (x - start) % 6 == 0:
-                d.point((x, y - 1), light)
-    for x in (78, 465):
-        d.rectangle((x - 13, 116, x + 13, 132), black)
-        for a in (x - 11, x, x + 11):
-            d.rectangle((a - 2, 111, a + 2, 220), black)
-        d.rectangle((x - 15, 209, x + 15, 222), black)
-        d.line((x - 13, 115, x + 13, 115), light)
-    d.rectangle((0, 193, 600, 200), black)
+                d.line((x, y + 3, x, 167), steel)
+                d.line((x, y - 1, x + 1, y - 1), light)
+    d.rectangle((0, 162, 599, 166), steel)
+    d.line((0, 162, 599, 162), rim)
+    d.rectangle((0, 167, 599, 201), black)
+    d.line((0, 167, 599, 167), rim)
+    d.rectangle((0, 177, 599, 189), "#101923")
     for x in range(0, 600, 12):
-        d.line((x, 192, x + 6, 192), light)
+        d.line((x, 169, x + 6, 175, x + 12, 169), steel, 2)
+        d.line((x, 175, x + 6, 175), light)
+        d.line((x, 190, x + 6, 190), rim)
+        d.line((x, 200, x + 4, 200), light)
+    d.line((0, 198, 599, 198), steel)
+    for x in (78, 465):
+        d.rectangle((x - 14, 111, x + 14, 119), black)
+        d.line((x - 14, 111, x + 14, 111), rim)
+        for y in range(119, 163, 11):
+            d.line((x - 11, y, x + 11, y + 11, x - 11, y + 11, x + 11, y), black, 2)
+            d.line((x - 11, y, x + 11, y), steel)
+        for a in (x - 11, x, x + 11):
+            d.rectangle((a - 2, 108, a + 2, 217), black)
+            d.line((a - 2, 110, a - 2, 217), steel)
+            d.line((a - 1, 107, a + 1, 107), "#ff8265")
+        d.rectangle((x - 15, 209, x + 15, 222), black)
+        d.line((x - 15, 209, x + 15, 209), steel)
+        d.line((x - 13, 115, x + 13, 115), light)
+        for y in (225, 228, 232):
+            d.line((x - 11, y, x + 7, y), steel)
     if mode == "snow":
-        d.line((0, 191, 600, 191), "#d9ebff", 2)
+        d.line((0, 166, 599, 166), "#d9ebff", 2)
+
     if mode in ("snow", "rain", "storm"):
         for _ in range(175 if kind != "drizzle" else 65):
             x, y = rng.randrange(600), rng.randrange(112, 240)
@@ -181,7 +216,7 @@ def skyline(kind, phase):
 
 # Keep the C source inside the existing four-file update transaction.
 # Render one opaque sprite, then let Tk's C canvas move that same image.
-TRAIN_Y = 179
+TRAIN_Y = 177
 TRAIN_WIDTH, TRAIN_HEIGHT = 143, 13
 _BRIDGE_C = r"""
 typedef unsigned char byte;
@@ -304,16 +339,167 @@ def station(name, subtitle, badge, color, foreground):
     return im
 
 
-def departure(direction, destination, times, state):
+# Each tuple describes a loop in panel pixels: sprite, start, height, pixels/sec.
+TRAFFIC = (
+    ("sedan", 221, 152, -24),
+    ("van", 392, 152, -24),
+    ("blue", 12, 152, -24),
+    ("taxi", 132, 157, 30),
+    ("pickup", 340, 157, 30),
+    ("car", 528, 157, 30),
+    ("bike", 124, 181, 10),
+    ("walk", 372, 185, -3),
+    ("walk", 356, 185, -3),
+    ("ferry", 206, 215, 6),
+)
+
+
+@lru_cache(maxsize=24)
+def street_sprite(name, frame=0):
+    if name == "ferry":
+        im = Image.new("RGBA", (47, 15))
+        d = ImageDraw.Draw(im)
+        d.polygon([(9, 6), (46, 6), (40, 10), (14, 10)], "#ea7848")
+        d.rectangle((13, 2, 39, 5), "#e7e4d9")
+        d.rectangle((31, 0, 36, 2), "#e7e4d9")
+        for x in range(15, 39, 4):
+            d.line((x, 4, x + 2, 4), "#57433c")
+        d.line((frame * 3, 10, 13, 10), "#a1bdd2")
+        d.line((8 - frame * 4, 12, 23, 12), "#607791")
+        d.line((24 + frame * 4, 14, 37, 14), "#925858")
+        return im
+    if name in ("walk", "bike"):
+        im = Image.new("RGBA", (17, 14))
+        d = ImageDraw.Draw(im)
+        if name == "bike":
+            for x in (0, 10):
+                d.ellipse((x, 7, x + 6, 13), outline="#aecae0")
+            d.line((3, 10, 6, 6, 9, 10, 13, 6, 13, 10), MINT)
+            d.line((6, 6, 10, 2, 12, 6), GOLD, 2)
+            d.line((6, 6, 10, 7, 8 + frame * 2, 11), PAPER)
+            d.rectangle((10, 0, 12, 2), PAPER)
+        else:
+            d.line((7 - frame * 2, 13, 8, 7, 9 + frame * 2, 13), SOFT)
+            d.rectangle((7, 4, 9, 8), "#ff9468")
+            d.rectangle((7, 0, 9, 2), "#ffdfb4")
+        return im
+    im = Image.new("RGBA", (24, 10))
+    d = ImageDraw.Draw(im)
+    color = {
+        "taxi": "#ffb428",
+        "car": "#f46559",
+        "blue": "#62c8e3",
+        "pickup": "#afbfcf",
+        "van": "#edf1ee",
+        "sedan": "#8ca9ca",
+    }[name]
+    d.rounded_rectangle((0, 4, 23, 8), 2, color)
+    d.rounded_rectangle((9 if name == "pickup" else 2, 1, 18, 6), 2, color)
+    d.rectangle((12, 2, 16, 4), "#162643")
+    if name not in ("pickup", "van"):
+        d.rectangle((5, 2, 10, 4), "#233456")
+    if name == "taxi":
+        d.line((9, 0, 12, 0), "#fff1ae")
+    d.rectangle((21, 5, 23, 6), "#fffee4")
+    d.line((0, 5, 0, 6), "#ff4c3d")
+    for x in (4, 17):
+        d.ellipse((x - 1, 6, x + 2, 9), INK)
+        d.point((x, 8), SOFT)
+    return im.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if name in ("van", "sedan", "blue") else im
+
+
+@lru_cache(maxsize=16)
+def atmosphere(kind, phase, frame):
+    # Only the narrow strip between the type and the roadway changes.
+    im = Image.new("RGBA", (600, 47))
+    d = ImageDraw.Draw(im)
+    rng = random.Random(100)
+    if kind == "fog":
+        for x, y in ((-40, 12), (145, 25), (355, 4), (489, 31)):
+            dx = (0, 5, 10, 5)[frame]
+            d.rounded_rectangle((x + dx, y, x + 153 + dx, y + 5), 3, (195, 217, 239, 65))
+    elif kind in ("rain", "storm", "drizzle", "snow"):
+        for _ in range(28 if kind == "drizzle" else 80):
+            x, y = rng.randrange(600), rng.randrange(47)
+            if kind == "snow":
+                x, y = x + frame, (y + frame * 2) % 47
+                d.rectangle((x, y, x + 1, y + 1), "#f7fcff")
+            else:
+                x, y = x - frame * 2, (y + frame * 6) % 47
+                d.line((x, y, x - 2, y + 6), "#b5cde4")
+    elif phase != "day":
+        for x in (288, 292, 296, 300, 304, 172, 176, 180, 184, 188):
+            y = (1 if x > 200 else 30) + rng.randrange(5) * 4
+            if (frame + x // 4) % 4 < 2:
+                d.line((x, y, x, y + 1), "#ffe6aa")
+    return im
+
+
+DOCK = 449
+CAR_LENGTH = 94
+
+
+def approach_x(seconds):
+    # The feed rounds up to five at 329 seconds and reads DUE under 30.
+    return 34 + (DOCK - 34) * max(0, min(1, (330 - seconds) / 301))
+
+
+@lru_cache(maxsize=2)
+def platform(late):
+    im = Image.new("RGBA", (536, 19))
+    d = ImageDraw.Draw(im)
+    accent = GOLD if late else MINT
+    d.line((0, 15, 535, 15), "#70869b")
+    for x in range(1, 536, 8):
+        d.line((x, 16, x + 3, 16), LINE, 2)
+    d.line((411, 16, 533, 16), accent, 3)
+    d.line((528, 3, 528, 14), SOFT, 2)
+    d.rounded_rectangle((524, 0, 532, 7), 2, accent)
+    return im
+
+
+@lru_cache(maxsize=8)
+def subway(late, doors, frame):
+    im = Image.new("RGBA", (CAR_LENGTH, 15))
+    d = ImageDraw.Draw(im)
+    accent = GOLD if late else MINT
+    d.line((0, 10, 93, 10), SOFT)
+    for x in (0, 32, 64):
+        d.rounded_rectangle((x, 0, x + 29, 12), 3, "#cedce9")
+        d.line((x + 3, 0, x + 26, 0), PAPER)
+        d.rectangle((x + 1, 9, x + 28, 11), accent)
+        for a in (3, 9, 15, 21):
+            d.rectangle((x + a, 3, x + a + 4, 7), "#182337")
+            d.rectangle((x + a + 1, 4, x + a + 3, 5), "#ffdd94")
+        d.rectangle((x + 12, 2, x + 16, 12), "#fff0b9" if doors else "#708599")
+        if not doors:
+            d.line((x + 14, 2, x + 14, 12), INK)
+        for a in (5, 22):
+            d.rectangle((x + a - 1, 12, x + a + 3, 14), "#414f63")
+            d.point((x + a + frame, 13), PAPER)
+    d.rectangle((0, 8, 1, 10), "#ff6349")
+    d.rectangle((91, 8, 93, 10), "#fffbae")
+    return im
+
+
+def here_flash():
+    im = Image.new("RGBA", (188, 68))
+    label(ImageDraw.Draw(im), 183, 34, "HERE", 61, PAPER, True, 181, "r")
+    return im
+
+
+def departure(direction, destination, times, state, static=True):
     im, d = band(183)
     first = times[0] if times else None
     minutes, late = first if first else (None, 0)
     here = minutes == -1
     due = minutes == 0
     soon = first and minutes <= 5
-    accent = GOLD if late else MINT if soon else PAPER
+    accent = MINT if here else GOLD if late else MINT if soon else PAPER
     if late or (soon and minutes <= 2):
-        d.rounded_rectangle((19, 11, 580, 171), radius=16, fill="#271f19" if late else "#0d292b")
+        d.rounded_rectangle(
+            (19, 11, 580, 175), radius=16, fill="#271f19" if late and not here else "#0d292b"
+        )
     # Direction arrows point along the same vertical rail as the two stops.
     label(d, 34, 43, "↑" if direction == "N" else "↓", 22, accent, True)
     title = "NORTHBOUND" if direction == "N" else "SOUTHBOUND"
@@ -322,14 +508,11 @@ def departure(direction, destination, times, state):
     if first:
         if late:
             label(d, 558, 39, f"+{late} min delay", 17, GOLD, True, 165, "r")
-        if soon:
-            # Fill one interval each minute from five minutes to due.
-            end = 52 + (5 - max(0, minutes)) * 100
-            d.line((52, 161, 552, 161), LINE, 2)
-            d.line((52, 161, end, 161), accent, 2)
-            for x in range(52, 553, 100):
-                r = 5 if x == end else 3
-                d.ellipse((x - r, 161 - r, x + r, 161 + r), accent if x <= end else LINE)
+        if soon and static:
+            rail = platform(bool(late and not here))
+            train = subway(bool(late and not here), here, 0)
+            im.paste(rail, (32, 151), rail)
+            im.paste(train, (round(approach_x(minutes * 60)), 151), train)
         if due or here:
             label(d, 558, 91, "HERE" if here else "DUE", 61, accent, True, 181, "r")
         else:
