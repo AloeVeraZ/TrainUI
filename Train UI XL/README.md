@@ -173,7 +173,11 @@ curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/main/Train%20UI%2
 Devices running a previous installer need the updated installer once, followed by
 one reboot so the desktop loads the new launcher. Set the Pi's local time zone
 with `raspi-config`. The regular XL, XL image and Trackside share a supervisor.
-Each installation checks `AloeVeraZ/TrainUI` on `main` at startup and every hour.
+Each installation checks `AloeVeraZ/TrainUI` at startup and every hour.
+Mainline and the XL image follow `main`. The [New Dorp Trackside installer](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside)
+and its updater follow `trackside`. Run that installer once and reboot to migrate
+a bar display from the earlier shared channel. Publish dashboard changes to the
+matching branch. Apply shared launcher fixes to both branches.
 
 - The last working dashboard starts independently of Wi-Fi. A previously staged
   version can start offline. A new version found in the first four minutes of
@@ -189,7 +193,7 @@ Each installation checks `AloeVeraZ/TrainUI` on `main` at startup and every hour
 - The XL runtime includes `timertest.py`, `board.py` and `stations.json`. Trackside
   has its own `timertest.py`. Neither updater modifies the local checkout, system
   services, station selection or sleep schedule. New dependencies, launcher changes
-  and system setup still require the installer. Protect write access to `main`
+  and system setup still require the installer. Protect write access to both branches
   because a published runtime runs as the Pi desktop user.
 - Look in `~/.local/state/trainui/releases/` for the pending and active revision
   files. Trackside uses `~/.local/state/trainui-trackside/releases/`. An absent

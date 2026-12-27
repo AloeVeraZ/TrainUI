@@ -1,6 +1,7 @@
 """Exercise release transactions in a private directory without changing the installed app."""
 
 import os
+import runpy
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,26 @@ class Updates(unittest.TestCase):
 
         with patch.object(su, "download", remote):
             su.check()
+
+    def test_edition_channels(self):
+        for edition, branch, name, folder in (
+            ("mainline", "main", "trainui", "Train%20UI%20XL/"),
+            ("trackside", "trackside", "trainui-trackside",
+             "Train%20UI%20XL/Train%20UI%20XL%20Trackside/"),
+        ):
+            with patch.dict(os.environ, {"TRAINUI_EDITION": edition, "HOME": str(self.tmp)}):
+                runtime = runpy.run_path(su.__file__)
+                self.assertEqual(runtime["STATE"], self.tmp / ".local/state" / name / "releases")
+                self.assertEqual(runtime["REMOTE_DIR"], folder)
+                runtime["initialize"]()
+                with patch.dict(runtime["check"].__globals__, download=lambda url, *_: (
+                    self.sha.encode() if url == f"https://api.github.com/repos/{su.REPO}/commits/{branch}"
+                    else self.fail(url)
+                )):
+                    runtime["record"]("active", self.sha)
+                    runtime["check"]()
+        with patch.dict(os.environ, {"TRAINUI_EDITION": "typo"}), self.assertRaises(KeyError):
+            runpy.run_path(su.__file__)
 
     def test_local_maintenance_windows(self):
         schedule = {"enabled": True, "sleep_time": "23:30", "wake_time": "07:15"}

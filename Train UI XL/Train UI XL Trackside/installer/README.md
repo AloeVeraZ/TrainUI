@@ -20,12 +20,12 @@
 ## Run it
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/main/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
 ```
 
-Choose a train and station, then answer `Y` or `N` for daily display sleep. Enter time as four digits in 24-hour `HHMM` format: `2300` is 11:00 PM, `0800` is 8:00 AM, and `2400` is midnight. Run the same command again to update TrainUI or change the station and schedule. Normal reruns skip unchanged system setup and do not reboot; they download only the small XL runtime files, not the CAD models or documentation photos.
+Trackside always shows New Dorp on the Staten Island Railway. Answer `Y` or `N` for daily display sleep. Enter time as four digits in 24-hour `HHMM` format: `2300` is 11:00 PM, `0800` is 8:00 AM, and `2400` is midnight. Run the same command again to update TrainUI or change the schedule. Normal reruns skip unchanged system setup and do not reboot; they download only the small XL runtime files, not the CAD models or documentation photos.
 
-Your selection stays in `~/.config/trainui-trackside/config.json`. If an old checkout is damaged or changed, the installer saves it as `~/TrainUI-Trackside.backup.*` before replacing it.
+Earlier station selections are ignored. If an old checkout is damaged or changed, the installer saves it as `~/TrainUI-Trackside.backup.*` before replacing it.
 
 ## Wi-Fi setup
 

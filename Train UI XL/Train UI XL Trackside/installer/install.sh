@@ -10,7 +10,6 @@ RUNNER="$APP_DIR/run_trainui.sh"
 AUTOSTART_DIR="$HOME/.config/autostart"
 LABWC_DIR="$HOME/.config/labwc"
 TRAINUI_CONFIG_DIR="$HOME/.config/trainui-trackside"
-TRAINUI_CONFIG_FILE="$TRAINUI_CONFIG_DIR/config.json"
 POWER_SCHEDULE_CONFIG="/etc/trainui-trackside/power-schedule.json"
 SCHEDULE_SLEEP_MARKER="/run/trainui-trackside/display-sleep-v2"
 LOG_FILE="$APP_DIR/trainui-trackside.log"
@@ -125,7 +124,6 @@ fi
 core_setup_required=true
 if [ -f "$CORE_SETUP_STAMP" ] || {
     [ -x "$VENV_DIR/bin/python" ] &&
-    [ -f "$TRAINUI_CONFIG_FILE" ] &&
     [ -x "$RUNNER" ] &&
     [ -f "$AUTOSTART_DIR/trainui-trackside.desktop" ]
 }; then
@@ -217,7 +215,7 @@ clone_runtime_copy() {
     local destination="$1"
 
     git clone \
-        --branch main \
+        --branch trackside \
         --single-branch \
         --depth 1 \
         --filter=blob:none \
@@ -276,8 +274,8 @@ if [ -d "$REPO_DIR/.git" ]; then
         install_fresh_copy "The existing Git checkout is damaged; reinstalling it."
     elif [ -n "$checkout_changes" ]; then
         install_fresh_copy "Local changes were found; reinstalling a clean copy."
-    elif ! git -C "$REPO_DIR" show-ref --verify --quiet refs/heads/main; then
-        install_fresh_copy "The existing checkout has no main branch; reinstalling it."
+    elif ! git -C "$REPO_DIR" show-ref --verify --quiet refs/heads/trackside; then
+        install_fresh_copy "The existing checkout has no trackside branch; reinstalling it."
     else
         # Turn older full installations into lightweight partial clones before
         # fetching. This makes this update—and every later update—skip the
@@ -289,14 +287,14 @@ if [ -d "$REPO_DIR/.git" ]; then
             --prune \
             --no-tags \
             --filter=blob:none \
-            origin main; then
+            origin trackside; then
             install_fresh_copy "The existing Git checkout could not be updated; reinstalling it."
-        elif ! git -C "$REPO_DIR" merge-base --is-ancestor main origin/main; then
-            install_fresh_copy "The existing main branch has local commits; reinstalling a clean copy."
+        elif ! git -C "$REPO_DIR" merge-base --is-ancestor trackside origin/trackside; then
+            install_fresh_copy "The existing trackside branch has local commits; reinstalling a clean copy."
         else
             configure_runtime_checkout "$REPO_DIR"
-            git -C "$REPO_DIR" checkout -f main
-            git -C "$REPO_DIR" reset --hard origin/main
+            git -C "$REPO_DIR" checkout -f trackside
+            git -C "$REPO_DIR" reset --hard origin/trackside
         fi
     fi
 else
@@ -311,21 +309,8 @@ if [ ! -f "$MAIN_FILE" ]; then
     fail "timertest.py was not found in the GitHub repository."
 fi
 
-if [ ! -f "$APP_DIR/installer/configure.py" ] || \
-   [ ! -f "$APP_DIR/installer/subway_catalog.json" ]; then
-    fail "The route and station configurator was not found in the GitHub repository."
-fi
-
-say "Configuring the train and station..."
+say "Trackside serves New Dorp on the Staten Island Railway."
 mkdir -p "$TRAINUI_CONFIG_DIR"
-if [ -t 1 ] && [ -r /dev/tty ]; then
-    python3 "$APP_DIR/installer/configure.py" \
-        --config "$TRAINUI_CONFIG_FILE" </dev/tty
-else
-    python3 "$APP_DIR/installer/configure.py" \
-        --config "$TRAINUI_CONFIG_FILE" \
-        --non-interactive
-fi
 
 say "Configuring Wi-Fi reliability and automatic setup fallback..."
 
@@ -516,7 +501,6 @@ say "Creating the persistent 270-degree launcher..."
 
 cat > "$RUNNER.new" <<EOF
 #!/usr/bin/env bash
-export TRAINUI_CONFIG="$TRAINUI_CONFIG_FILE"
 export TRAINUI_LOG_FILE="$LOG_FILE"
 export TRAINUI_EDITION=trackside
 exec bash "$APP_DIR/../installer/kiosk.sh"
@@ -526,8 +510,7 @@ mv -f "$RUNNER.new" "$RUNNER"
 
 say "Configuring optional daily display sleep..."
 if [ -t 1 ] && [ -r /dev/tty ]; then
-    # Interactive updates can change the station and the sleep schedule in the
-    # same run. Existing times appear as defaults and can be kept with Enter.
+    # Existing sleep times can be kept with Enter.
     /usr/local/bin/trainui-trackside-schedule \
         --initial \
         --owner "$USER" \

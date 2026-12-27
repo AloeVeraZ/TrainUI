@@ -27,25 +27,25 @@ Use Raspberry Pi OS 32-bit with Desktop, enable SSH, add the 2.4 GHz network in
 Raspberry Pi Imager, and run this as the normal Pi user:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/main/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
 ```
 
-Choose the train and station, then answer `Y` or `N` for daily display sleep.
+Trackside always shows New Dorp on the Staten Island Railway. Answer `Y` or `N` for daily display sleep.
 Enter times as exactly four digits in 24-hour `HHMM` format: `2300` is 11:00
 PM, `0800` is 8:00 AM, and `2400` is midnight.
 
 ## Automatic updates
 
 After upgrading an older installation, reboot once to load the new launcher.
-Trackside follows [the XL update schedule](../README.md#automatic-dashboard-updates)
+Trackside downloads its dashboard only from the `trackside` branch and follows [the XL update schedule](../README.md#automatic-dashboard-updates)
 using its own runtime, schedule and release history. Its installer includes the
 shared launcher and supervisor from the parent XL installer directory.
 
 ## Commands
 
 ```bash
-# Update Trackside, change the station, or review the sleep schedule
-curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/main/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
+# Update Trackside, or review the sleep schedule
+curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/TrainUI/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside/installer/install.sh | bash
 
 # Change only the Trackside display schedule
 trainui-trackside-schedule

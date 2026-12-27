@@ -18,7 +18,9 @@ BASE = Path(__file__).resolve().parents[1]
 STATE = Path.home() / ".local/state/trainui/releases"
 FILES = ("timertest.py", "board.py", "stations.json", "requirements.txt")
 REMOTE_DIR = "Train%20UI%20XL/"
-if os.getenv("TRAINUI_EDITION") == "trackside":
+EDITION = os.getenv("TRAINUI_EDITION") or "mainline"
+BRANCH = {"mainline": "main", "trackside": "trackside"}[EDITION]
+if EDITION == "trackside":
     BASE = BASE / "Train UI XL Trackside"
     STATE = Path.home() / ".local/state/trainui-trackside/releases"
     FILES = ("timertest.py", "requirements.txt")
@@ -83,12 +85,12 @@ def directory(sha):
 def check():
     """Runs in a separate, time-bounded process. Never touch the live installation."""
     sha = (
-        download(f"https://api.github.com/repos/{REPO}/commits/main", "application/vnd.github.sha")
+        download(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}", "application/vnd.github.sha")
         .decode()
         .strip()
     )
     if not re.fullmatch("[a-f0-9]{40}", sha):
-        raise ValueError("Invalid main revision")
+        raise ValueError(f"Invalid {BRANCH} revision")
     if sha in (revision("active"), revision("bad"), revision("unchanged")):
         record("pending", "")
         return
