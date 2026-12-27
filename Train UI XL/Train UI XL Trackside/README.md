@@ -1,10 +1,14 @@
 # Train UI XL Trackside
 
-Train UI XL Trackside is a dedicated, easy-to-read version commissioned for a
-bar. It keeps the same Raspberry Pi Zero W hardware, MTA live departures,
-Wi-Fi recovery, scheduled display power, automatic startup, and installation
-flow as [Train UI XL](../README.md). It lives in its own folder so the
-Trackside layout can be maintained separately from the main display.
+## V2 at New Dorp
+
+Trackside was commissioned for a bar near New Dorp on the Staten Island Railway. The installer skips route and station selection.
+The two columns always point toward St. George and Tottenville.
+
+<a href="#what-is-different"><img src="../../assets/images/train-ui-trackside.webp" width="350" alt="New Dorp preview with a St. George train two minutes away"></a>
+
+*Preview with sample arrivals. The board uses the [XL hardware](../README.md#parts)
+and the [Trackside branch](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside) for its software.*
 
 ## What is different
 
@@ -12,7 +16,19 @@ Trackside layout can be maintained separately from the main display.
   sizing so the full weekday and month remain readable.
 - Departure numbers and their `MIN` labels are enlarged to the largest size
   that fits each portrait card without clipping.
-- The service-change panel is replaced by a five-day weather forecast.
+- The live indicator stays steady. Mint marks the next train when it is five
+  minutes away or closer. Amber indicates an offline feed. The board has no
+  flashing countdowns or animated background. Only a miniature train moves
+  along the existing divider during the final five minutes. It pauses for
+  a reported delay and leaves as the next trip replaces a due train. The
+  background stays open until a direction reaches two minutes or DUE. Only
+  that direction receives a rounded highlight.
+- The five-day forecast stays in place. The existing footer shows the SIR
+  service summary. On a timeout or an alert feed at least 15 minutes old,
+  it marks the last known status with the original MTA update time and retries
+  every minute. This report survives restarts in
+  `~/.local/state/trainui-trackside/service.json`. The live indicator and train
+  times use the separate arrivals feed. Outdated predictions are cleared.
 - System health is compact and stays at the bottom with only CPU temperature,
   uptime, IP address, and Wi-Fi connection.
 

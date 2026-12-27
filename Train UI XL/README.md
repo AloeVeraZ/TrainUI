@@ -2,13 +2,13 @@
 
 # Train UI XL
 
-### My full-size NYC train display
+### V2 Mainline
 
 [![Platform](https://img.shields.io/badge/Platform-Raspberry_Pi_OS-c51a4a?style=flat-square&logo=raspberrypi&logoColor=white)](https://www.raspberrypi.com/software/)
 [![Code](https://img.shields.io/badge/Code-Python-3776ab?style=flat-square&logo=python&logoColor=white)](timertest.py)
 [![Data](https://img.shields.io/badge/Data-MTA_Realtime-2563eb?style=flat-square)](https://www.mta.info/developers)
 
-<a href="#overview"><img src="../assets/images/train-ui-xl.png" width="420" alt="Train UI XL showing live departures"></a>
+<a href="#overview"><img src="../assets/images/train-ui-xl.png" width="420" alt="My V2 board at Bay 50 St with a four minute Coney Island train and a delay alert"></a>
 
 [Parts](#parts) • [CAD](#cad-files) • [Assembly](Assembly%20Guide/) • [Install](#install) • [Commands](#commands)
 
@@ -17,6 +17,8 @@
 ---
 
 ## Overview
+
+This guide follows [Mainline on `main`](https://github.com/AloeVeraZ/TrainUI/tree/main/Train%20UI%20XL). The photo shows my V2 board running at Bay 50 St. [Compare V2 and V1](../README.md#v1) or [install Trackside for New Dorp](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside#install).
 
 I built Train UI XL around a Raspberry Pi Zero W and a 10.1-inch screen. It shows arrivals, service alerts, weather, time, and Pi health, then starts itself whenever the Pi boots.
 
@@ -62,9 +64,10 @@ station's `config.json`, for example in `~/.config/trainui/`, then restart the a
 
 ### Trackside edition
 
-[Train UI XL Trackside](Train%20UI%20XL%20Trackside/) is the separate bar-commissioned
-layout. It keeps the same hardware and installer, but uses an extra-large clock,
-large departure times, a five-day forecast, and a compact system-health footer.
+[Trackside](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside) uses the same enclosure and its own installer.
+It always shows New Dorp on the Staten Island Railway, with St. George and
+Tottenville side by side. The forecast stays below the departures. Only the
+approach train moves. Trackside downloads updates from `trackside`.
 
 > [!WARNING]
 > This build needs soldering. Keep power disconnected. Feed the cut Micro-USB cable through the printed back **before soldering**, verify polarity with a multimeter, solder red to `V` and black to `G`, insulate every unused wire, and check for a `V`–`G` short before power-up.
