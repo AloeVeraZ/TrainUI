@@ -1,10 +1,14 @@
 # Train UI XL Trackside
 
-Train UI XL Trackside is a dedicated, easy-to-read version commissioned for a
-bar. It keeps the same Raspberry Pi Zero W hardware, MTA live departures,
-Wi-Fi recovery, scheduled display power, automatic startup, and installation
-flow as [Train UI XL](../README.md). It lives in its own folder so the
-Trackside layout can be maintained separately from the main display.
+## V2 at New Dorp
+
+Trackside was commissioned for a bar near New Dorp on the Staten Island Railway. The installer skips route and station selection.
+The two columns always point toward St. George and Tottenville.
+
+<a href="#what-is-different"><img src="../../assets/images/train-ui-trackside.webp" width="350" alt="New Dorp preview with a St. George train two minutes away"></a>
+
+*Preview with sample arrivals. The board uses the [XL hardware](../README.md#parts)
+and the [Trackside branch](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside) for its software.*
 
 ## What is different
 

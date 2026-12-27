@@ -2,13 +2,13 @@
 
 # Train UI XL
 
-### My full-size NYC train display
+### V2 Mainline
 
 [![Platform](https://img.shields.io/badge/Platform-Raspberry_Pi_OS-c51a4a?style=flat-square&logo=raspberrypi&logoColor=white)](https://www.raspberrypi.com/software/)
 [![Code](https://img.shields.io/badge/Code-Python-3776ab?style=flat-square&logo=python&logoColor=white)](timertest.py)
 [![Data](https://img.shields.io/badge/Data-MTA_Realtime-2563eb?style=flat-square)](https://www.mta.info/developers)
 
-<a href="#overview"><img src="../assets/images/train-ui-xl.png" width="420" alt="Train UI XL showing live departures"></a>
+<a href="#overview"><img src="../assets/images/train-ui-xl.png" width="420" alt="My V2 board at Bay 50 St with a four minute Coney Island train and a delay alert"></a>
 
 [Parts](#parts) • [CAD](#cad-files) • [Assembly](Assembly%20Guide/) • [Install](#install) • [Commands](#commands)
 
@@ -18,24 +18,39 @@
 
 ## Overview
 
+This guide follows [Mainline on `main`](https://github.com/AloeVeraZ/TrainUI/tree/main/Train%20UI%20XL). The photo shows my V2 board running at Bay 50 St. [Compare V2 and V1](../README.md#v1) or [install Trackside for New Dorp](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside#install).
+
 I built Train UI XL around a Raspberry Pi Zero W and a 10.1-inch screen. It shows arrivals, service alerts, weather, time, and Pi health, then starts itself whenever the Pi boots.
 
 The portrait dashboard uses a 600 × 1024 canvas. The clock and station appear before
-the network connects. A train loops across the bridge while the screen is awake.
-It illustrates the route and moves independently of vehicle positions. The last
-five minutes fill a row of stops below each countdown. Mint becomes a full highlight
+the network connects. The skyline shows a stylized Manhattan Bridge with cars on
+the upper deck, a train and paths below, and a ferry on the river. The scenery
+is decorative and pauses during scheduled sleep. Weather and daylight follow
+the station forecast and observation.
+
+During the last five minutes, a small train approaches the platform according
+to the ETA. It pauses on a reported delay. Mint becomes a full highlight
 at two minutes. Amber marks a reported delay or an active advisory. DUE means the
 prediction is less than 30 seconds away, with a 20-second grace period. HERE requires
 a recent STOPPED_AT observation at that platform and expires after 45 seconds.
+HERE pulses as the doors open. When a new trip takes over after DUE or HERE,
+the previous train rolls off the display. Positions illustrate timing.
 
-A small C renderer builds the train sprite once. Tk moves the cached
-image one pixel per tick at up to 16 frames per second. The first run compiles
+A small C renderer builds the bridge train once. Tk moves cached
+sprites at up to 16 frames per second. The first run compiles
 the bundled C source at low priority in the background and caches the library under
 `~/.cache/trainui/`. A built-in Pillow sprite keeps the animation running on systems
 without a compiler. The weather scene is cached separately.
 
 Delay minutes only appear when supplied by the feed. Long service alerts advance a page
 every ten seconds. Arrivals expire two minutes after the feed timestamp.
+
+Service alerts have their own timestamp. If a request fails or the MTA service feed
+is 15 minutes old, the panel shows the last known report and its original local
+date and time. It retries once a minute. A first delayed response can supply
+a historical report. Without a report, the panel stays in the checking state.
+The last report for the selected route and station survives restarts in
+`~/.local/state/trainui/service.json`. The footer tracks arrivals separately.
 
 Weather comes from [Open-Meteo](https://open-meteo.com/) at the selected station.
 The coordinate lookup in `stations.json` uses stop positions from the
@@ -49,9 +64,10 @@ station's `config.json`, for example in `~/.config/trainui/`, then restart the a
 
 ### Trackside edition
 
-[Train UI XL Trackside](Train%20UI%20XL%20Trackside/) is the separate bar-commissioned
-layout. It keeps the same hardware and installer, but uses an extra-large clock,
-large departure times, a five-day forecast, and a compact system-health footer.
+[Trackside](https://github.com/AloeVeraZ/TrainUI/tree/trackside/Train%20UI%20XL/Train%20UI%20XL%20Trackside) uses the same enclosure and its own installer.
+It always shows New Dorp on the Staten Island Railway, with St. George and
+Tottenville side by side. The forecast stays below the departures. Only the
+approach train moves. Trackside downloads updates from `trackside`.
 
 > [!WARNING]
 > This build needs soldering. Keep power disconnected. Feed the cut Micro-USB cable through the printed back **before soldering**, verify polarity with a multimeter, solder red to `V` and black to `G`, insulate every unused wire, and check for a `V`–`G` short before power-up.
