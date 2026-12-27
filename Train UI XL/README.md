@@ -247,7 +247,8 @@ at the same time as a blackout can point to display detection. They do
 not establish that the panel itself is healthy.
 
 For a Pi Zero W dedicated to a single 1024 × 600 HDMI screen, this optional
-service keeps the connector detected and reuses the panel's display timings.
+service tells the kernel to skip repeated connection checks on HDMI-A-1.
+It reuses the panel's own display timings.
 It reads and validates the attached panel's EDID at each boot. It leaves the
 mode, rotation and scheduled sleep commands alone. The service needs the
 Raspberry Pi VC4 driver and the DRM debug interface. It refuses an invalid
@@ -264,8 +265,8 @@ sudo systemctl enable --now trainui-fixed-panel.service
 systemctl status trainui-fixed-panel.service
 ```
 
-Before changing screens, restore normal detection with
-`sudo systemctl disable --now trainui-fixed-panel.service`.
+Before changing screens, run `sudo systemctl disable --now trainui-fixed-panel.service`
+and reboot to resume automatic display detection.
 This workaround cannot correct a loose cable or a power interruption.
 
 ## Development

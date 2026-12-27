@@ -25,17 +25,17 @@ def configure(action, root=Path("/sys")):
     port = ports[0]
     card = port.name.split("-")[0][4:]
     override = root / "kernel/debug/dri" / card / "HDMI-A-1/edid_override"
-    hotplug = root / "module/vc4/parameters/force_hotplug"
+    force = override.with_name("force")
     if action == "stop":
         # Called by systemd only after a successful start.
         try:
             override.write_bytes(b"reset")
         finally:
-            hotplug.write_text("0")
+            force.write_text("unspecified")
         return
     if action != "start":
         raise ValueError("Expected start or stop")
-    if hotplug.read_text().strip() != "0" or override.read_bytes():
+    if force.read_text().strip() != "unspecified" or override.read_bytes():
         raise ValueError("HDMI override already in use")
     if (root / "module/drm/parameters/edid_firmware").read_text().strip():
         raise ValueError("Existing firmware EDID setting")
@@ -49,9 +49,12 @@ def configure(action, root=Path("/sys")):
     try:
         if override.read_bytes() != data:
             raise OSError("EDID readback mismatch")
-        hotplug.write_text("1")
-        if hotplug.read_text().strip() != "1":
-            raise OSError("Hotplug setting did not take effect")
+        # VC4 force_hotplug still runs HDMI detection on every DRM poll.
+        # A forced DRM connector is skipped by output_poll_execute. The
+        # debugfs setting only changes detection, without requesting a modeset.
+        force.write_text("digital")
+        if force.read_text().strip() != "digital":
+            raise OSError("Fixed connector setting did not take effect")
     except OSError:
         configure("stop", root)
         raise
