@@ -27,13 +27,17 @@ class TracksideLayoutTests(unittest.TestCase):
         for relative_path in (
             "timertest.py",
             "requirements.txt",
-            "installer/configure.py",
-            "installer/subway_catalog.json",
             "installer/wifi_setup.py",
             "installer/power_schedule.py",
             "installer/display-power.sh",
         ):
             self.assertTrue((TRACKSIDE_ROOT / relative_path).is_file())
+
+    def test_fixed_installation(self):
+        self.assertIn("--branch trackside", self.installer)
+        self.assertIn("export TRAINUI_EDITION=trackside", self.installer)
+        self.assertNotIn("configure.py", self.installer)
+        self.assertNotIn("TRAINUI_CONFIG", self.app)
 
     def test_trackside_has_large_readable_layout_and_no_service_panel(self):
         self.assertIn("TRACKSIDE_CLOCK_SIZE = 82", self.app)

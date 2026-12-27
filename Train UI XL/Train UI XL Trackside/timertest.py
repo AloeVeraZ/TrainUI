@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Configurable NYC subway/SIR departure board with a low-power background."""
+"""Trackside departure board for New Dorp on the Staten Island Railway."""
 
-import json
 import math
 import os
 import queue
@@ -36,71 +35,18 @@ def panel_photo(image, master=None):
     return ImageTk.PhotoImage(image, master=master)
 
 
-# ---- Configuration -------------------------------------------------------
-TEST_CONFIG = {
-    "schema_version": 1,
-    "route_id": "D",
-    "route_ids": ["D"],
-    "badge": "D",
-    "service_name": "D train",
-    "route_name": "6 Avenue Express",
-    "route_color": "#EB6800",
-    "route_text_color": "#FFFFFF",
-    "feed_url": "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-bdfm",
-    "station_id": "B23",
-    "station_name": "Bay 50 St",
-    "borough": "Brooklyn",
-    "directions": {
-        "N": {"stop_id": "B23N", "label": "Manhattan"},
-        "S": {"stop_id": "B23S", "label": "Coney Island"},
-    },
-}
-
-
-def load_trainui_config():
-    path = Path(os.environ.get("TRAINUI_CONFIG", "~/.config/trainui-trackside/config.json")).expanduser()
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-        required = (
-            "route_id", "route_ids", "badge", "service_name", "route_color",
-            "route_text_color", "feed_url", "station_id", "station_name",
-            "borough", "directions",
-        )
-        if any(key not in config for key in required):
-            raise ValueError("missing configuration field")
-        for direction in ("N", "S"):
-            if direction not in config["directions"]:
-                raise ValueError("both travel directions are required")
-            if not config["directions"][direction].get("stop_id"):
-                raise ValueError("direction stop ID is required")
-        return config
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        if os.environ.get("TRAINUI_TEST_CONFIG") == "1":
-            return TEST_CONFIG.copy()
-        raise SystemExit(
-            f"TrainUI is not configured. Rerun the installer to select a train and station: {path}"
-        ) from exc
-
-
-TRAINUI_CONFIG = load_trainui_config()
-ROUTE_ID = TRAINUI_CONFIG["route_id"]
-ROUTE_IDS = frozenset(TRAINUI_CONFIG["route_ids"])
-ROUTE_BADGE = TRAINUI_CONFIG["badge"]
-ROUTE_COLOR = TRAINUI_CONFIG["route_color"]
-ROUTE_TEXT_COLOR = TRAINUI_CONFIG["route_text_color"]
-SERVICE_NAME = TRAINUI_CONFIG["service_name"]
-STATION_ID = TRAINUI_CONFIG["station_id"]
-STATION_NAME = TRAINUI_CONFIG["station_name"]
-STATION_SUBTITLE = f"{TRAINUI_CONFIG['borough']} · {SERVICE_NAME}"
-NORTH_STOP_ID = TRAINUI_CONFIG["directions"]["N"]["stop_id"]
-SOUTH_STOP_ID = TRAINUI_CONFIG["directions"]["S"]["stop_id"]
-NORTH_DIRECTION_LABEL = TRAINUI_CONFIG["directions"]["N"]["label"]
-SOUTH_DIRECTION_LABEL = TRAINUI_CONFIG["directions"]["S"]["label"]
-# Match Train UI Mini's fixed NYC weather reference so both displays report
-# the same conditions regardless of the selected station.
-LATITUDE, LONGITUDE = 40.5749, -73.9859
-
-TRAIN_URL = TRAINUI_CONFIG["feed_url"]
+# The bar is beside New Dorp. Never read a legacy station selection here.
+ROUTE_IDS = frozenset({"SI"})
+ROUTE_BADGE = "SIR"
+ROUTE_COLOR = "#08179C"
+ROUTE_TEXT_COLOR = "#FFFFFF"
+SERVICE_NAME = "Staten Island Railway"
+STATION_NAME = "New Dorp"
+STATION_SUBTITLE = SERVICE_NAME
+NORTH_STOP_ID, SOUTH_STOP_ID = "S22N", "S22S"
+NORTH_DIRECTION_LABEL, SOUTH_DIRECTION_LABEL = "St. George", "Tottenville"
+LATITUDE, LONGITUDE = 40.57348, -74.11721
+TRAIN_URL = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-si"
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min"

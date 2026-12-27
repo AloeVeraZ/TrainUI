@@ -56,6 +56,22 @@ class Board(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.parse_arrivals(feed(5000), {"D"}, app.STOPS, 5200)
 
+    def test_trackside_new_dorp(self):
+        self.assertEqual(track.STATION_NAME, "New Dorp")
+        self.assertTrue(track.TRAIN_URL.endswith("gtfs-si"))
+        stops = (track.NORTH_STOP_ID, track.SOUTH_STOP_ID)
+        f = pb.FeedMessage.FromString(feed(5000))
+        for index, (route, stop) in enumerate((("SI", "S22N"), ("SI", "S22S"),
+                                               ("SI", "S21S"), ("D", "S22N"))):
+            update = f.entity.add(id=str(10 + index)).trip_update
+            update.trip.trip_id = str(10 + index)
+            update.trip.route_id = route
+            update.stop_time_update.add(stop_id=stop).arrival.time = 5060 + index * 60
+        self.assertEqual(
+            track.parse_arrivals(f.SerializeToString(), track.ROUTE_IDS, stops, 5000),
+            {"S22N": [1], "S22S": [2]},
+        )
+
     def test_timeout_expiry_and_recovery(self):
         data = app.Data()
 
@@ -293,7 +309,7 @@ class Board(unittest.TestCase):
                 ready = (
                     (now, {app.STOPS[0]: [(now + 120, 0)], app.STOPS[1]: []})
                     if runtime is app
-                    else {app.STOPS[0]: [2], app.STOPS[1]: []}
+                    else {track.NORTH_STOP_ID: [2], track.SOUTH_STOP_ID: []}
                 )
                 for error in (None, "Timeout", None):
                     window.events.put(("trains", None if error else ready, error))
