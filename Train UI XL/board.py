@@ -596,20 +596,20 @@ def pages(messages):
     return [lines[i : i + 3] for i in range(0, len(lines), 3)] or [[]]
 
 
-def service(messages, page):
+def service(messages, page, last_known=None):
     im, d = band(163)
-    color = GOLD if messages is None or messages else MINT
+    color = GOLD if messages else SOFT if last_known or messages is None else MINT
     title = (
-        "Service unavailable"
-        if messages is None
-        else "Service alert"
-        if messages
-        else "Good service"
+        "Service status" if messages is None else "Service alert" if messages else "Good service"
     )
     if messages and any("delay" in msg.lower() for msg in messages):
         title = "Service delays"
+    if last_known:
+        label(d, 32, 16, f"LAST KNOWN   ·   Updated {last_known}", 16, GOLD, True, 535)
     d.ellipse((32, 35, 52, 55), fill=color)
-    if not messages and messages is not None:
+    if last_known or messages is None:
+        d.line([(42, 39), (42, 45), (47, 48)], INK, 2)
+    elif not messages:
         d.line([(37, 45), (41, 49), (48, 41)], INK, 3)
     else:
         label(d, 42, 45, "!", 16, INK, True, align="m")
@@ -630,7 +630,11 @@ def service(messages, page):
                 align="r",
             )
     else:
-        lines = ["No active alerts for this route or station."]
+        lines = [
+            "No alerts reported at that time."
+            if last_known
+            else "No active alerts for this route or station."
+        ]
     for i, line in enumerate(lines):
         label(d, 32, 85 + 28 * i, line, 20, SOFT)
     return im

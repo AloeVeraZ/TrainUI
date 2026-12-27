@@ -219,6 +219,51 @@ class Board(unittest.TestCase):
         self.assertEqual(win.position, -board.TRAIN_WIDTH)
         win.after.assert_called_with(1000, win._move_train)
 
+    def test_cached_alerts_do_not_regress_and_recover(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "service.json"
+            history = app.ServiceHistory(path)
+            self.assertEqual(history.snapshot, (0, None))
+            history.update((5000, ()), 5000)
+            self.assertIsNone(history.last_known(5899))
+            self.assertIsNotNone(history.last_known(5900))
+            history.update(None, 5010)
+            saved = history.last_known(5010)
+            self.assertTrue(saved)
+            history = app.ServiceHistory(path)
+            self.assertEqual(history.snapshot, (5000, ()))
+            self.assertEqual(history.last_known(5010), saved)
+            history.update((4900, ("Earlier",)), 5020)
+            self.assertEqual(history.snapshot, (5000, ()))
+            history.update((5030, ("Signal delay",)), 5030)
+            self.assertIsNone(history.last_known(5030))
+            self.assertEqual(app.ServiceHistory(path).snapshot, (5030, ("Signal delay",)))
+            with patch.object(app, "SERVICE_SCOPE", ["other"]):
+                self.assertEqual(app.ServiceHistory(path).snapshot, (0, None))
+            path.write_text("invalid")
+            self.assertEqual(app.ServiceHistory(path).snapshot, (0, None))
+
+    def test_late_first_report_uses_original_time(self):
+        f = pb.FeedMessage()
+        f.header.gtfs_realtime_version = "2.0"
+        f.header.timestamp = 5000
+        alert = f.entity.add(id="1").alert
+        alert.informed_entity.add(stop_id=app.NORTH_STOP_ID)
+        alert.active_period.add(start=4900, end=5100)
+        alert.header_text.translation.add(text="Service delay", language="en")
+        value = app.alerts(f.SerializeToString(), 7000)
+        self.assertEqual(value, (5000, ("Service delay",)))
+        history = app.ServiceHistory()
+        history.update(value, 7000)
+        self.assertTrue(history.last_known(7000))
+        f.header.timestamp = 7010
+        history.update(app.alerts(f.SerializeToString(), 7010), 7010)
+        self.assertEqual(history.snapshot, (7010, ()))
+        self.assertIsNone(history.last_known(7010))
+        f.header.timestamp = 9000
+        with self.assertRaises(ValueError):
+            app.alerts(f.SerializeToString(), 7010)
+
     def test_alerts_filter_period_and_route(self):
         f = pb.FeedMessage()
         f.header.gtfs_realtime_version = "2.0"
@@ -235,7 +280,7 @@ class Board(unittest.TestCase):
             a.header_text.translation.add(text=f"{route} {start}", language="en")
         self.assertEqual(app.alerts(f.SerializeToString(), 5000), (5000, ("D 4900",)))
 
-    def test_weather_and_alerts_expire(self):
+    def test_weather_expires_and_service_is_retained(self):
         data = app.Data()
         data.accept("weather", (5000, (32, "Snow", 20, 95, 73, True)), None, 5000)
         data.accept("status", (5000, ()), None, 5000)
@@ -244,7 +289,10 @@ class Board(unittest.TestCase):
             data.accept(kind, None, "timeout", 5020)
         parts = list(data.sections(7000))
         self.assertIsNone(parts[0][2][1])
-        self.assertIsNone(parts[4][2][0])
+        self.assertEqual(parts[4][2][0], ())
+        self.assertTrue(parts[4][2][2])
+        data.accept("status", (7010, ("Recovered",)), None, 7010)
+        self.assertEqual(list(data.sections(7010))[4][2], (("Recovered",), 0, None))
 
     def test_ink_bounds_and_contiguous_bands(self):
         original = ImageDraw.ImageDraw.text
@@ -290,6 +338,8 @@ class Board(unittest.TestCase):
                 self.assertEqual(im.width, 600)
                 y += im.height
             self.assertEqual(y, 1024)
+            boxes.clear()
+            board.service(("Signal delays. " * 15,), 0, "Dec 26 2026, 11:59 PM")
             boxes.clear()
             board.station(
                 "Jackson Hts-Roosevelt Av",

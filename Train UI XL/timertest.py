@@ -411,19 +411,41 @@ def parse_arrivals(content, route_ids, stop_ids, now=None):
     return {k: [max(0, m) for m, _ in countdowns(v, now)] for k, v in stops.items()}
 
 
+# Included in the dashboard script so existing updaters can install it in one release.
+SERVICE_TTL = 900
+SERVICE_SCOPE = [sorted(ROUTE_IDS), STATION_ID, NORTH_STOP_ID, SOUTH_STOP_ID]
+SERVICE_FILE = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    / "trainui"
+    / "service.json"
+)
+
+
 def alerts(content, now):
-    feed = read_feed(content, now, 900)
+    from google.transit import gtfs_realtime_pb2 as pb
+
+    feed = pb.FeedMessage.FromString(content)
+    stamp = feed.header.timestamp
+    if (
+        not feed.IsInitialized()
+        or not stamp
+        or stamp > now + 90
+        or feed.header.incrementality != feed.header.FULL_DATASET
+    ):
+        raise ValueError("Invalid service snapshot")
+    # A delayed response can still tell us what was in effect when it was issued.
+    at = stamp if now - stamp >= SERVICE_TTL else now
     messages = []
     for entity in feed.entity:
         if entity.is_deleted or not entity.HasField("alert"):
             continue
         alert = entity.alert
         if alert.active_period and not any(
-            p.start <= now and (not p.end or p.end > now) for p in alert.active_period
+            p.start <= at and (not p.end or p.end > at) for p in alert.active_period
         ):
             continue
         if not any(
-            i.route_id in ROUTE_IDS or i.stop_id in (*STOPS, STATION_ID)
+            i.route_id in ROUTE_IDS or i.stop_id in (NORTH_STOP_ID, SOUTH_STOP_ID, STATION_ID)
             for i in alert.informed_entity
         ):
             continue
@@ -432,8 +454,61 @@ def alerts(content, now):
             (t.text for t in translations if t.language in ("en", "")),
             translations[0].text if translations else f"{SERVICE_NAME} service change",
         )
-        messages.append(" ".join(text.split()))
-    return feed.header.timestamp, tuple(dict.fromkeys(messages))
+        messages.append(" ".join(text.split()) or f"{SERVICE_NAME} service change")
+    return stamp, tuple(dict.fromkeys(messages))
+
+
+class ServiceHistory:
+    """Keep the original feed time, including for an explicit all-clear."""
+
+    def __init__(self, path=None):
+        self.path = path
+        self.snapshot = (0, None)
+        self.confirmed = False
+        if path is None:
+            return
+        try:
+            scope, stamp, messages = json.loads(path.read_text())
+            if (
+                scope == SERVICE_SCOPE
+                and type(stamp) is int
+                and 0 < stamp <= time.time() + 90
+                and isinstance(messages, list)
+                and all(isinstance(m, str) for m in messages)
+            ):
+                self.snapshot = (stamp, tuple(messages))
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def update(self, value, now):
+        self.confirmed = False
+        if not value:
+            return
+        stamp, messages = value
+        if not 0 < stamp <= now + 90 or stamp < self.snapshot[0]:
+            return
+        self.confirmed = now - stamp < SERVICE_TTL
+        if value == self.snapshot or (not self.confirmed and stamp == self.snapshot[0]):
+            return
+        self.snapshot = value
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps([SERVICE_SCOPE, stamp, messages]))
+            temp.replace(self.path)
+        except OSError:
+            # An unwritable SD card must not prevent in-memory recovery.
+            pass
+
+    def last_known(self, now):
+        stamp, messages = self.snapshot
+        if messages is None or (self.confirmed and -90 <= now - stamp < SERVICE_TTL):
+            return None
+        dt = datetime.fromtimestamp(stamp)
+        date = dt.strftime("%b %d" if dt.year == datetime.fromtimestamp(now).year else "%b %d %Y")
+        return date + ", " + dt.strftime("%I:%M %p").lstrip("0")
 
 
 def system_info():
@@ -461,20 +536,25 @@ def system_info():
 
 
 class Data:
-    def __init__(self):
+    def __init__(self, service_path=None):
+        self.service = ServiceHistory(service_path)
         self.latest = {}
         self.leaders = {}
         self.errors = set()
         self.alert_start = 0
 
     def accept(self, kind, value, error, now):
+        if kind == "status":
+            before = self.service.snapshot[1]
+            self.service.update(None if error else value, now)
+            if before != self.service.snapshot[1]:
+                self.alert_start = now
         if error:
             self.errors.add(kind)
             return
         self.errors.discard(kind)
-        if kind == "status" and self.latest.get(kind, (0, None))[1] != value[1]:
-            self.alert_start = now
-        self.latest[kind] = value
+        if kind != "status":
+            self.latest[kind] = value
 
     def get(self, kind, now, ttl):
         stamp, data = self.latest.get(kind, (0, None))
@@ -512,12 +592,12 @@ class Data:
             self.leaders[y] = entries[0] if entries else None
             times = tuple(row[:2] for row in entries)
             yield y, board.departure, (direction, name, times, state)
-        messages = self.get("status", now, 900)
+        messages = self.service.snapshot[1]
         count = len(board.pages(messages)) if messages else 1
         yield (
             750,
             board.service,
-            (messages, int((now - self.alert_start) // 10) % count),
+            (messages, int((now - self.alert_start) // 10) % count, self.service.last_known(now)),
         )
         updated = "Waiting for MTA"
         if stamp:
@@ -552,7 +632,7 @@ class Dashboard(tk.Tk):
         self.bind("<Escape>", lambda _: self.destroy())
         self.heartbeat_path = os.environ.get("TRAINUI_HEARTBEAT_FILE")
         self._last_heartbeat = 0
-        self.data = Data()
+        self.data = Data(SERVICE_FILE if start_services else None)
         self.images = {}
         self.sprite = self.sprite_id = self.train = None
         self.asleep = False
@@ -846,7 +926,7 @@ class Dashboard(tk.Tk):
                 print(kind, error or "recovered")
             self.data.accept(kind, value, error, time.time())
             interval = REFRESH[kind]
-            if error:
+            if error or (kind == "status" and not self.data.service.confirmed):
                 interval = 15 if kind == "trains" else 60
             self.after(interval * 1000, self._start, kind)
         self.after(500, self._drain_events)

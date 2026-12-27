@@ -43,6 +43,13 @@ without a compiler. The weather scene is cached separately.
 Delay minutes only appear when supplied by the feed. Long service alerts advance a page
 every ten seconds. Arrivals expire two minutes after the feed timestamp.
 
+Service alerts have their own timestamp. If a request fails or the MTA service feed
+is 15 minutes old, the panel shows the last known report and its original local
+date and time. It retries once a minute. A first delayed response can supply
+a historical report. Without a report, the panel stays in the checking state.
+The last report for the selected route and station survives restarts in
+`~/.local/state/trainui/service.json`. The footer tracks arrivals separately.
+
 Weather comes from [Open-Meteo](https://open-meteo.com/) at the selected station.
 The coordinate lookup in `stations.json` uses stop positions from the
 [MTA subway GTFS feed](https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip).
