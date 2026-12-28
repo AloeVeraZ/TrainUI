@@ -239,6 +239,25 @@ Scheduled sleep powers down only the display. The desktop stays logged in and Tr
 | Wi-Fi fails | Use 2.4 GHz, or join the setup hotspot after 30 seconds. |
 | Rotation is wrong | Mount the screen at 270 degrees and rerun the installer. |
 
+### Frozen clock on a dedicated XL kiosk
+
+If the clock stops, compare `timedatectl` with the dashboard log and check
+`journalctl -k -b` for Xwayland faults. After a missed heartbeat or app exit,
+the supervisor gives `xset q` eight seconds to respond. A timeout keeps the
+release eligible for retry. A responsive display retains normal app rollback.
+
+On a **dedicated Pi with desktop auto-login**, you can also enable desktop
+recovery after two consecutive stalls. This ends every graphical session on
+the Pi and reapplies the display schedule, at most once per 15 minutes.
+It needs working noninteractive sudo for the systemctl command and the
+installed schedule service. Leave it disabled on a shared desktop.
+
+Update the installer files first (hourly dashboard downloads omit them).
+For Mainline run `sudo touch /etc/trainui/recover-display`. For Trackside run
+`sudo touch /etc/trainui-trackside/recover-display`. Remove that file to
+disable resets. The recovery handles a stuck display server. A kernel hang
+can still require a power cycle.
+
 ## Development
 
 ```bash

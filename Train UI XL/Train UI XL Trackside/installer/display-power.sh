@@ -26,7 +26,7 @@ run_wayland() {
     runuser -u "$TRAINUI_USER" -- env \
         XDG_RUNTIME_DIR="$RUNTIME_DIR" \
         WAYLAND_DISPLAY="$socket_name" \
-        "$@"
+        timeout -k 2s 8s "$@"
 }
 
 run_x11() {
@@ -34,7 +34,7 @@ run_x11() {
     runuser -u "$TRAINUI_USER" -- env \
         DISPLAY=:0 \
         XAUTHORITY="$TRAINUI_HOME/.Xauthority" \
-        "$@"
+        timeout -k 2s 8s "$@"
 }
 
 restore_legacy_disabled_outputs() {

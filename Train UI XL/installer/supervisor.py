@@ -191,6 +191,37 @@ def finish_trial(sha, healthy):
     cleanup()
 
 
+def display_stalled():
+    """Only a hung X request establishes a stall. Auth and setup errors do not."""
+    if not os.environ.get("DISPLAY"):
+        return False
+    try:
+        subprocess.run(["xset", "q"], timeout=8, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def recover_display():
+    """Opt in only on a dedicated auto-login kiosk. Limit resets across sessions."""
+    if not CONFIG_PATH.with_name("recover-display").is_file():
+        return
+    marker = STATE / "display-restart"
+    try:
+        if marker.exists() and time.time() - marker.stat().st_mtime < 900:
+            return
+        marker.touch()
+        print("Restarting stalled kiosk desktop")
+        subprocess.run(["sudo", "-n", "systemctl", "--no-block", "restart",
+                        "display-manager.service", CONFIG_PATH.parent.name + "-schedule-sync.service"],
+                       check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("Display recovery failed:", exc)
+
+
 def supervise():
     heartbeat = Path(os.environ["TRAINUI_HEARTBEAT_FILE"])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -200,14 +231,14 @@ def supervise():
     next_check = boot + 5
     # A staged snapshot can be activated immediately even on an offline boot.
     trial = revision("pending")
-    if trial:
-        record("trial", trial)
     app = checker = None
-    failures = 0
+    failures = stalls = 0
     try:
         while True:
             now = time.monotonic()
             if app is None:
+                if trial:
+                    record("trial", trial)
                 app = launch(trial or revision("active"), heartbeat)
                 started = last_seen = now
                 previous = None
@@ -215,12 +246,25 @@ def supervise():
                 modified = heartbeat.stat().st_mtime_ns
                 if previous != modified:
                     previous, last_seen = modified, now
+                    stalls = 0
             except FileNotFoundError:
                 pass
             if app.poll() is not None or now - last_seen > HEARTBEAT_TIMEOUT:
                 print("App exited or clock stopped")
                 stop(app)
                 app = None
+                # Restarting Tk cannot repair a blocked Xwayland server. Keep
+                # the current release and retry any interrupted trial on login.
+                if display_stalled():
+                    print("Display probe timed out, preserving dashboard release")
+                    stalls += 1
+                    if trial:
+                        record("trial", "")
+                    if stalls >= 2:
+                        recover_display()
+                    time.sleep(3)
+                    continue
+                stalls = 0
                 failures += 1
                 if trial:
                     finish_trial(trial, False)
@@ -245,7 +289,6 @@ def supervise():
                     checker = None
             pending = revision("pending") if not trial and not checker else ""
             if pending and allowed(datetime.now(), read_config(CONFIG_PATH), now - boot < 240):
-                record("trial", pending)
                 trial = pending
                 stop(app)
                 app = None
