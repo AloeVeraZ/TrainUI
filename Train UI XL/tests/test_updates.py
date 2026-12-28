@@ -128,6 +128,12 @@ class Updates(unittest.TestCase):
         self.assertEqual(su.directory(su.revision("active")), su.BASE)
 
     def test_boot_frozen_trial_recovers_without_network(self):
+        self.run_frozen_trial(False)
+
+    def test_display_timeout_preserves_trial_and_recovers_after_two_stalls(self):
+        self.run_frozen_trial(True)
+
+    def run_frozen_trial(self, stalled):
         beat = self.tmp / "heartbeat"
         clock = [0]
         starts = []
@@ -137,7 +143,7 @@ class Updates(unittest.TestCase):
 
         def launch(sha, path):
             starts.append(sha)
-            if len(starts) == 2:
+            if len(starts) == (3 if stalled else 2):
                 raise Finished
             return type("Frozen", (), {"poll": lambda _: None})()
 
@@ -153,10 +159,44 @@ class Updates(unittest.TestCase):
             patch.dict(os.environ, {"TRAINUI_HEARTBEAT_FILE": str(beat)}),
             patch.object(su, "launch", side_effect=launch),
             patch.object(su, "stop"),
+            patch.object(su, "display_stalled", return_value=stalled),
+            patch.object(su, "recover_display") as recover,
             patch.object(su.time, "monotonic", side_effect=lambda: clock[0]),
             patch.object(su.time, "sleep", side_effect=advance),
             self.assertRaises(Finished),
         ):
             su.supervise()
+        if stalled:
+            self.assertEqual(starts, [self.sha] * 3)
+            self.assertEqual(su.revision("pending"), self.sha)
+            self.assertFalse(su.revision("bad"))
+            recover.assert_called_once()
+            return
+        recover.assert_not_called()
         self.assertEqual(starts, [self.sha, ""])
         self.assertEqual(su.revision("bad"), self.sha)
+
+    def test_probe_requires_a_timeout(self):
+        with patch.dict(os.environ, DISPLAY=":0"), patch.object(su.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            self.assertFalse(su.display_stalled())
+            run.side_effect = FileNotFoundError
+            self.assertFalse(su.display_stalled())
+            run.side_effect = su.subprocess.TimeoutExpired("xset", 8)
+            self.assertTrue(su.display_stalled())
+
+    def test_desktop_reset_is_opt_in_and_rate_limited(self):
+        for name in ("trainui", "trainui-trackside"):
+            config = self.tmp / name / "power-schedule.json"
+            config.parent.mkdir()
+            with (patch.object(su, "CONFIG_PATH", config),
+                  patch.object(su, "STATE", config.parent),
+                  patch.object(su.subprocess, "run") as run):
+                su.recover_display()
+                run.assert_not_called()
+                config.with_name("recover-display").touch()
+                su.recover_display()
+                su.recover_display()
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][-2:], [
+                    "display-manager.service", name + "-schedule-sync.service"])
